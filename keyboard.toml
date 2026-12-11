@@ -38,19 +38,18 @@ map = """
 # 4 键拇指簇里 (3,4) (3,5) 是 2u 键
 w2 = { w = 2.0 }
 
-# HHKB：4 键拇指簇
+# 配列一：4 键拇指簇，只保留 (3,3) (3,4) (3,5) (3,6)
 [[layout.variant]]
 name = "HHKB"
 hidden = ["(3,0)", "(3,1)", "(3,2)", "(3,7)", "(3,8)", "(3,9)"]
 shapes = { "(3,4)" = "@w2", "(3,5)" = "@w2" }
 
-# WKL：6 键拇指簇
+# 配列二：6 键拇指簇，额外保留左右外侧 (3,0) (3,9)
 [[layout.variant]]
 name = "WKL"
 hidden = ["(3,1)", "(3,2)", "(3,7)", "(3,8)"]
-shapes = { "(3,4)" = "@w2", "(3,5)" = "@w2" }
 
-# 全1U：10 键底行
+# 配列三：10 键底行，全部位置都保留
 [[layout.variant]]
 name = "全1U"
 
@@ -64,8 +63,8 @@ name = "base"
 keys = """
 Q       W       E       R       T       Y       U       I       O       P
 A       S       D       F       G       H       J       K       L       Enter
-Z       X       C       V       B       N       M       Comma   Dot     Delete
-LCtrl   LAlt    LShift  Space   _       LT(2, Space) RAlt    RGui    _       Delete
+Z       X       C       V       B       N       M       Comma   Dot     SLSH
+LCtrl   LAlt    LShift  Space   MO(1)   LT(2, Space)    Space   RAlt    RGui     Delete
 """
 
 # Layer 1~3：数字层
@@ -75,7 +74,7 @@ name = "numbers"
 keys = """
 1       2       3       4       5       6       7       8       9       0
 _       _       _       _       _       _       _       _       _       _
-_       _       _       _       _       _       _       _       _       _
+MO(2)   _       _       _       _       _       _       _       _       _
 _       _       _       _       _       _       _       _       _       _
 """
 
@@ -84,7 +83,7 @@ name = "symbols"
 keys = """
 1       2       3       4       5       6       7       8       9       0
 _       _       _       _       _       _       _       _       _       _
-_       _       _       _       _       _       _       _       _       _
+_      BOOT       _       _       _       _       _       _       _       _
 _       _       _       _       _       _       _       _       _       _
 """
 
