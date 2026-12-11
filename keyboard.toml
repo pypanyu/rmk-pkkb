@@ -1,4 +1,10 @@
- #Documentation: https://rmk.rs/docs/configuration.html
+# Documentation: https://rmk.rs/docs/configuration.html
+# Toykit 40 键分体键盘，支持 3 种配列（多配列 variant）
+#   default = 4 键拇指簇 (3,3) (3,4) (3,5) (3,6)
+#   g3_c1   = 6 键拇指簇 + 左右外侧 (3,0) (3,9)
+#   g3_c2   = 整行 10 键 (3,0) .. (3,9)
+# 三套配列共用同一份 keymap，Vial 里可切换显示。
+
 [keyboard]
 name = "Toykit"
 product_name = "Toykit"
@@ -7,93 +13,163 @@ product_id = 0x4643
 manufacturer = "rmk"
 chip = "nrf52840"
 
+[host]
+# Vial 主机协议，Vial / Rynk 互斥，这里只开 Vial
+vial_enabled = true
+rynk_enabled = false
+# 跳过 Vial 锁定，Matrix Tester、Tap Dance 保存等功能直接可用
+insecure = true
+# 同时也保留物理解锁组合，防止以后把 insecure 关掉后无法解锁
+unlock_keys = [[0, 0], [0, 1]]
+
 [layout]
 rows = 4
 cols = 10
+# 默认按 4 键拇指簇显示
+default_variant = "default"
+map = """
+(0,0) (0,1) (0,2) (0,3) (0,4) [2.0] (0,5) (0,6) (0,7) (0,8) (0,9)
+(1,0) (1,1) (1,2) (1,3) (1,4) [2.0] (1,5) (1,6) (1,7) (1,8) (1,9)
+(2,0) (2,1) (2,2) (2,3) (2,4) [2.0] (2,5) (2,6) (2,7) (2,8) (2,9)
+[y=0.25] (3,0) (3,1) (3,2) (3,3) (3,4) [2.0] (3,5) (3,6) (3,7) (3,8) (3,9)
+"""
+
+[layout.shapes]
+# 4 键拇指簇里 (3,4) (3,5) 是 2u 键
+w2 = { w = 2.0 }
+
+# 配列一：4 键拇指簇，只保留 (3,3) (3,4) (3,5) (3,6)
+[[layout.variant]]
+name = "default"
+hidden = ["(3,0)", "(3,1)", "(3,2)", "(3,7)", "(3,8)", "(3,9)"]
+shapes = { "(3,4)" = "@w2", "(3,5)" = "@w2" }
+
+# 配列二：6 键拇指簇，额外保留左右外侧 (3,0) (3,9)
+[[layout.variant]]
+name = "g3_c1"
+hidden = ["(3,1)", "(3,2)", "(3,7)", "(3,8)"]
+
+# 配列三：10 键底行，全部位置都保留
+[[layout.variant]]
+name = "g3_c2"
+
+[keymap]
+# 8 层，Vial 里可直接编辑剩余的层
 layers = 8
-keymap = [
-    # Layer 0
-    [
-         ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-        ["A", "S", "D", "F", "G", "H", "J", "K", "L", "Enter"],
-        ["Z", "X", "C", "V", "B", "N", "M", "Comma", "Dot", "Delete"],
-        ["LCtrl", "_", "LShift", "Space", "_",  "_", "LT(2, Space)", "RAlt", "_", "Delete" ]
-    ],
-    # Layer 1 (Left half only)
-    [
-        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ],
-    # Layer 2
-    [
-        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ],
-    # Layer 3
-    [
-        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ],
-    # Layer 4 (empty/transparent)
-    [
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ],
-    # Layer 5
-    [
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ],
-    # Layer 6
-    [
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ],
-    # Layer 7
-    [
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"],
-        ["_", "_", "_", "_", "_", "_", "_", "_", "_", "_"]
-    ]
+
+
+[[keymap.layer]]
+name = "base"
+keys = """
+Q       W       E       R       T       Y       U       I       O       P
+A       S       D       F       G       H       J       K       L       Enter
+Z       X       C       V       B       N       M       Comma   Dot     Delete
+LCtrl   LAlt    LShift  Space   _       LT(2, Space) RAlt    RGui    _       Delete
+"""
+
+# Layer 1~3：数字层
+
+[[keymap.layer]]
+name = "numbers"
+keys = """
+1       2       3       4       5       6       7       8       9       0
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+[[keymap.layer]]
+name = "symbols"
+keys = """
+1       2       3       4       5       6       7       8       9       0
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+[[keymap.layer]]
+name = "layer3"
+keys = """
+1       2       3       4       5       6       7       8       9       0
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+# Layer 4~7：留空，方便在 Vial 里现场编排
+
+[[keymap.layer]]
+name = "layer4"
+keys = """
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+[[keymap.layer]]
+name = "layer5"
+keys = """
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+[[keymap.layer]]
+name = "layer6"
+keys = """
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+[[keymap.layer]]
+name = "layer7"
+keys = """
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+_       _       _       _       _       _       _       _       _       _
+"""
+
+# 行为：组合键、Tap Dance 都开放给 Vial 编辑
+[behavior]
+one_shot = { timeout = "1s" }
+
+[behavior.combo]
+timeout = "150ms"
+combos = [
+    { actions = ["J", "K"], output = "Escape" },
+    { actions = ["D", "F"], output = "Enter" },
 ]
 
-[rmk]
-# Maximum number of combos keyboard can store
-combo_max_num = 25
-# Maximum number of keys pressed simultaneously in a combo
-combo_max_length = 4
-# Default debounce time in milliseconds  
-debounce_time = 5
-morse_max_num = 32
-# Maximum number of patterns a morse key can handle (default: 8, min: 4, max 65536)
-max_patterns_per_key = 4
-# Macro space size in bytes for storing sequences. The maximum number of Macros depends on the size of each sequence: All sequences combined need to fit into macro_space_size, the number of macro sequences doesn't matter.
+# Tap Dance 槽位，TD(0) / TD(1) 在 Vial 里可改
+[behavior.morse]
+enable_flow_tap = true
+hold_timeout = "250ms"
+gap_timeout = "250ms"
 
-[host]
-# Enable or disable Vial support (default: true)
-vial_enabled = true
-insecure=true
+[[behavior.morse.morses]]
+tap = "Escape"
+hold = "MO(1)"
 
-# Unlock keys for Vial security (optional)
-# Keys must be pressed simultaneously to unlock Vial configuration
-unlock_keys = [[0, 0], [0, 1]]  # Keys at (row=0,col=0) and (row=0,col=1)
+[[behavior.morse.morses]]
+tap = "Space"
+hold = "LCtrl"
+
+# 宏：Vial / 固件里可用的 Macro 槽位
+[[behavior.macro.macros]]
+operations = [
+    { operation = "text", text = "Hello Toykit" },
+]
+
+[storage]
+enabled = true
 
 [ble]
 enabled = true
-battery_adc_pin = "vddh"
 
 [split]
 connection = "ble"
@@ -104,12 +180,12 @@ cols = 5
 row_offset = 0
 col_offset = 0
 ble_addr = [0x18, 0xe2, 0x21, 0x80, 0xc0, 0xc7]
+
 [split.central.matrix]
 bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
-# col2row = true
 
 [[split.peripheral]]
 rows = 4
@@ -117,9 +193,9 @@ cols = 5
 row_offset = 0
 col_offset = 5
 ble_addr = [0x7e, 0xfe, 0x73, 0x9e, 0x66, 0xe3]
+
 [split.peripheral.matrix]
 bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
-# col2row = true
