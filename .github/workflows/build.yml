@@ -11,3 +11,7 @@ jobs:
     with:
       keyboard_toml_path: "keyboard.toml"
       vial_json_path: "vial.json"
+      # 固定 RMK 0.9：工作流里安装的 rmkit 0.1.1 内置 rmk-config 0.8.0（对应 0.9 schema），
+      # 而 RMK main 已把 [rmk] 里的容量字段改名（combo_max_num → max_combos 等），
+      # 版本不固定时 keyboard.toml 会被 rmkit 校验拒绝。
+      rmk_version: "0.9"
