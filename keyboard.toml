@@ -63,7 +63,7 @@ name = "base"
 keys = """
 Q       W       E       R       T       Y       U       I       O       P
 A       S       D       F       G       H       J       K       L       Enter
-Z       X       C       V       B       N       M       Comma   Dot     SLSH
+Z       X       C       V       B       N       M       Comma   Dot     Slash
 LCtrl   LAlt    LShift  Space   MO(1)   LT(2, Space)    Space   RAlt    RGui     Delete
 """
 
@@ -83,7 +83,7 @@ name = "symbols"
 keys = """
 1       2       3       4       5       6       7       8       9       0
 _       _       _       _       _       _       _       _       _       _
-_      BOOT       _       _       _       _       _       _       _       _
+_   Bootloader   _       _       _       _       _       _       _       _
 _       _       _       _       _       _       _       _       _       _
 """
 
