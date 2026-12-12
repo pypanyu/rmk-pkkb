@@ -8,31 +8,31 @@
     "cols": 10
   },
   "customKeycodes": [
-   {
-          "name": "BT0",
-          "title": "Bluetooth Channel 0",
-          "shortName": "BT0"
-      },
-      {
-          "name": "BT1",
-          "title": "Bluetooth Channel 1",
-          "shortName": "BT1"
-      },
-      {
-          "name": "BT2",
-          "title": "Bluetooth Channel 2",
-          "shortName": "BT2"
-      },
-         {
-          "name": "BT3",
-          "title": "Bluetooth Channel 3",
-          "shortName": "BT3"
-      },
-         {
-          "name": "BT4",
-          "title": "Bluetooth Channel 4",
-          "shortName": "BT4"
-      },
+    {
+      "name": "BT0",
+      "title": "Bluetooth Channel 0",
+      "shortName": "BT0"
+    },
+    {
+      "name": "BT1",
+      "title": "Bluetooth Channel 1",
+      "shortName": "BT1"
+    },
+    {
+      "name": "BT2",
+      "title": "Bluetooth Channel 2",
+      "shortName": "BT2"
+    },
+    {
+      "name": "BT3",
+      "title": "Bluetooth Channel 3",
+      "shortName": "BT3"
+    },
+    {
+      "name": "BT4",
+      "title": "Bluetooth Channel 4",
+      "shortName": "BT4"
+    },
     {
       "name": "NEXT_BT",
       "title": "Switch to the next Bluetooth channel",
@@ -54,7 +54,7 @@
       "shortName": "Switch\nOutput"
     }
   ],
- "layouts": {
+  "layouts": {
     "labels": [
       [
         "布局",
@@ -110,6 +110,51 @@
         "2,9"
       ],
       [
+        {
+          "d": true
+        },
+        "\n\n\n0,0",
+        {
+          "x": 1
+        },
+        "3,2\n\n\n0,0",
+        {
+          "w": 2
+        },
+        "3,3\n\n\n0,0",
+        {
+          "x": 2
+        },
+        {
+          "w": 2
+        },
+        "3,6\n\n\n0,0",
+        "3,7\n\n\n0,0"
+      ],
+      [
+        "3,0\n\n\n0,1",
+        {
+          "x": 1
+        },
+        "3,2\n\n\n0,1",
+        {
+          "w": 2
+        },
+        "3,3\n\n\n0,1",
+        {
+          "x": 2
+        },
+        {
+          "w": 2
+        },
+        "3,6\n\n\n0,1",
+        "3,7\n\n\n0,1",
+        {
+          "x": 1
+        },
+        "3,9\n\n\n0,1"
+      ],
+      [
         "3,0\n\n\n0,2",
         "3,1\n\n\n0,2",
         "3,2\n\n\n0,2",
@@ -123,43 +168,6 @@
         "3,7\n\n\n0,2",
         "3,8\n\n\n0,2",
         "3,9\n\n\n0,2"
-      ],
-      [
-        "3,0\n\n\n0,1",
-        {
-          "x": 1
-        },
-        "3,2\n\n\n0,1",
-        {
-          "w": 2
-        },
-        "3,3\n\n\n0,1",
-        {
-          "x": 2,
-          "w": 2
-        },
-        "3,6\n\n\n0,1",
-        "3,7\n\n\n0,1",
-        {
-          "x": 1
-        },
-        "3,9\n\n\n0,1"
-      ],
-      [
-        {
-          "x": 2
-        },
-        "3,2\n\n\n0,0",
-        {
-          "w": 2
-        },
-        "3,3\n\n\n0,0",
-        {
-          "x": 2,
-          "w": 2
-        },
-        "3,6\n\n\n0,0",
-        "3,7\n\n\n0,0"
       ]
     ]
   }
