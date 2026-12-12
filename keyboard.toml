@@ -1,10 +1,3 @@
-# Documentation: https://rmk.rs/docs/configuration.html
-# Toykit 40 键分体键盘，支持 3 种配列（多配列 variant）
-#   HHKB  = 4 键拇指簇 (3,2) (3,3) (3,6) (3,7)，(3,3)(3,6) 为 2u
-#   WKL   = 6 键拇指簇，额外带左右外侧 (3,0) (3,9)
-#   全1U  = 整行 10 键，全部 1U
-# 三套配列共用同一份 keymap，Vial 里可切换显示。
-
 [keyboard]
 name = "Toykit"
 product_name = "Toykit"
@@ -25,7 +18,6 @@ insecure = true
 [layout]
 rows = 4
 cols = 10
-# 默认按 4 键拇指簇显示
 default_variant = "HHKB"
 map = """
 (0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9)
@@ -34,21 +26,13 @@ map = """
 (3,0) (3,1) (3,2) (3,3) (3,4) (3,5) (3,6) (3,7) (3,8) (3,9)
 """
 
-[layout.shapes]
-# 4 键拇指簇里 (3,3) (3,6) 是 2u 键
-w2 = { w = 2.0 }
-
-# 配列一：4 键拇指簇，只保留 (3,2) (3,3) (3,6) (3,7)
 [[layout.variant]]
 name = "HHKB"
 hidden = ["(3,0)", "(3,1)", "(3,4)", "(3,5)", "(3,8)", "(3,9)"]
-shapes = { "(3,3)" = "@w2", "(3,6)" = "@w2" }
 
-# 配列二：6 键拇指簇，额外保留左右外侧 (3,0) (3,9)
 [[layout.variant]]
 name = "WKL"
 hidden = ["(3,1)", "(3,4)", "(3,5)", "(3,8)"]
-shapes = { "(3,3)" = "@w2", "(3,6)" = "@w2" }
 
 # 配列三：10 键底行，全部位置都保留
 [[layout.variant]]
