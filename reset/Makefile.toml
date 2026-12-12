@@ -1,0 +1,29 @@
+[tasks.build]
+command = "cargo"
+args = ["build", "--release"]
+
+[tasks.objcopy]
+install_crate = { crate_name = "cargo-binutils", binary = "cargo", test_arg = [
+    "objcopy",
+    "--help",
+] }
+command = "cargo"
+args = ["objcopy", "--release", "--", "-O", "ihex", "Toykit-reset.hex"]
+dependencies = ["build"]
+
+[tasks.uf2]
+install_crate = { crate_name = "cargo-hex-to-uf2", binary = "cargo", test_arg = [
+    "hex-to-uf2",
+    "--help",
+] }
+command = "cargo"
+args = [
+    "hex-to-uf2",
+    "--input-path",
+    "Toykit-reset.hex",
+    "--output-path",
+    "Toykit-reset.uf2",
+    "--family",
+    "nrf52840",
+]
+dependencies = ["objcopy"]

@@ -15,3 +15,36 @@ jobs:
       # 而 RMK main 已把 [rmk] 里的容量字段改名（combo_max_num → max_combos 等），
       # 版本不固定时 keyboard.toml 会被 rmkit 校验拒绝。
       rmk_version: "0.9"
+
+  # 额外产出一个重置固件：刷进板子后擦掉 RMK 存储区（键位映射 / 配置 / BLE 绑定信息），
+  # 再复位进 UF2 bootloader，电脑上重新出现 U 盘，接着把正式固件拖进去就行。
+  reset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+
+      - uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-make / cargo-binutils / cargo-hex-to-uf2
+        run: cargo binstall cargo-make cargo-binutils cargo-hex-to-uf2 -y
+
+      - name: Build reset firmware
+        working-directory: reset
+        run: cargo make uf2
+
+      - name: Upload reset uf2
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toykit-reset_uf2
+          path: reset/*.uf2
+
+      - name: Upload reset hex
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toykit-reset_hex
+          path: reset/*.hex

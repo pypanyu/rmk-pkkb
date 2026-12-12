@@ -1,0 +1,21 @@
+[package]
+name = "toykit-reset"
+version = "0.1.0"
+edition = "2021"
+description = "Toykit 重置固件：擦除 RMK 存储（键位映射/配置/BLE 绑定）后进入 UF2 bootloader"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+cortex-m = "0.7.7"
+cortex-m-rt = "0.7.5"
+panic-halt = "1.0"
+
+[profile.release]
+codegen-units = 1
+debug = true
+debug-assertions = false
+incremental = false
+lto = "fat"
+opt-level = "s"
+overflow-checks = false
