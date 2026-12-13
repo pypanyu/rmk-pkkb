@@ -16,6 +16,57 @@ jobs:
       # 版本不固定时 keyboard.toml 会被 rmkit 校验拒绝。
       rmk_version: "0.9"
 
+  # 临时诊断 job：把编译失败的真实输出以 annotation 形式暴露出来（查看日志需要登录）
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+
+      - uses: cargo-bins/cargo-binstall@main
+
+      - name: Install tools
+        run: cargo binstall cargo-make rmkit flip-link -y 2>&1 | tail -20
+
+      - name: Install ARM build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-arm-none-eabi clang libclang-dev llvm
+          llvm_bindir=$(/usr/bin/llvm-config --bindir)
+          llvm_libdir=$(/usr/bin/llvm-config --libdir)
+          echo "CLANG_PATH=$llvm_bindir/clang" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$llvm_libdir" >> "$GITHUB_ENV"
+
+      - name: Which tools
+        run: |
+          for t in rmkit flip-link cargo-make arm-none-eabi-gcc clang; do
+            printf '%s: ' "$t"
+            command -v "$t" || echo MISSING
+          done
+
+      - name: rmkit create
+        run: |
+          set +e
+          rmkit create --keyboard-toml-path keyboard.toml --vial-json-path vial.json --version 0.9 --target-dir rmk > /tmp/create.log 2>&1
+          rc=$?
+          echo "::error title=CREATE_RC::rc=$rc $(tail -c 600 /tmp/create.log | tr '\n' '|')"
+          exit $rc
+
+      - name: Build firmware
+        if: always()
+        run: |
+          sed -i 's/^channel = .*/channel = "1.96.0"/' rmk/rust-toolchain.toml || true
+          cd rmk || exit 0
+          set +e
+          cargo build --release > /tmp/build.log 2>&1
+          rc=$?
+          echo "::error title=BUILD_RC::rc=$rc $(grep -v '^  cargo:' /tmp/build.log | tail -c 1800 | tr '\n' '|')"
+          exit 0
+
   # 额外产出一个重置固件：刷进板子后擦掉 RMK 存储区（键位映射 / 配置 / BLE 绑定信息），
   # 再复位进 UF2 bootloader，电脑上重新出现 U 盘，接着把正式固件拖进去就行。
   reset:
