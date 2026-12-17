@@ -6,15 +6,6 @@ product_id = 0x4643
 manufacturer = "rmk"
 chip = "nrf52840"
 
-[host]
-# Vial 主机协议，Vial / Rynk 互斥，这里只开 Vial
-vial_enabled = true
-# rynk_enabled = false
-# 跳过 Vial 锁定，Matrix Tester、Tap Dance 保存等功能直接可用
-insecure = true
-# 同时也保留物理解锁组合，防止以后把 insecure 关掉后无法解锁
-# unlock_keys = [[0, 0], [0, 1]]
-
 [layout]
 rows = 4
 cols = 10
@@ -129,43 +120,17 @@ _       _       _       _       _       _       _       _       _       _
 _       _       _       _       _       _       _       _       _       _
 """
 
-# 行为：组合键、Tap Dance 都开放给 Vial 编辑
-[behavior]
-one_shot = { timeout = "1s" }
-
-[behavior.combo]
-timeout = "150ms"
-combos = [
-    { actions = ["J", "K"], output = "Escape" },
-    { actions = ["D", "F"], output = "Enter" },
-]
-
-# Tap Dance 槽位，TD(0) / TD(1) 在 Vial 里可改
-[behavior.morse]
-enable_flow_tap = true
-hold_timeout = "250ms"
-gap_timeout = "250ms"
-
-[[behavior.morse.morses]]
-tap = "Escape"
-hold = "MO(1)"
-
-[[behavior.morse.morses]]
-tap = "Space"
-hold = "LCtrl"
-
-# 宏：Vial / 固件里可用的 Macro 槽位
-[[behavior.macro.macros]]
-operations = [
-    { operation = "text", text = "Hello Toykit" },
-]
+[host]
+# Vial 主机协议，Vial / Rynk 互斥，这里只开 Vial
+vial_enabled = true
+# rynk_enabled = false
+# 跳过 Vial 锁定，Matrix Tester、Tap Dance 保存等功能直接可用
+insecure = true
+# 同时也保留物理解锁组合，防止以后把 insecure 关掉后无法解锁
+# unlock_keys = [[0, 0], [0, 1]]
 
 [storage]
 enabled = true
-# 存储区（键位映射 / 配置 / BLE 绑定）固定在 bootloader 之下：
-# 默认值 0 会让 RMK 用 0x60000 起的 2 个 sector，而固件本身已经长过 0x60000，
-# 运行时擦写会踩到自己的 rodata；显式挪到 0xEC000..0xEE000（bootloader 从 0xF4000 开始）。
-start_addr = 0x000EC000
 
 [ble]
 enabled = true
@@ -191,8 +156,12 @@ row_offset = 0
 col_offset = 0
 ble_addr = [0x18, 0xe2, 0x21, 0x80, 0xc0, 0xc7]
 
+[split.central.battery]
+battery_adc_pin = "P0_05"
+adc_divider_measured = 2000
+adc_divider_total = 2806
+
 [split.central.matrix]
-bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
@@ -203,6 +172,11 @@ cols = 5
 row_offset = 0
 col_offset = 5
 ble_addr = [0x7e, 0xfe, 0x73, 0x9e, 0x66, 0xe3]
+
+[split.peripheral.battery]
+battery_adc_pin = "P0_05"
+adc_divider_measured = 2000
+adc_divider_total = 2806
 
 [split.peripheral.matrix]
 bootmagic = [0, 0]
