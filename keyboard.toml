@@ -132,6 +132,9 @@ insecure = true
 [storage]
 enabled = true
 
+[split]
+connection = "ble"
+
 [ble]
 enabled = true
 battery_adc_pin = "vddh"
@@ -147,16 +150,12 @@ max_patterns_per_key = 4
 macro_space_size = 1024
 debounce_time = 5
 
-[split]
-connection = "ble"
-
 [split.central]
 rows = 4
 cols = 5
 row_offset = 0
 col_offset = 0
 ble_addr = [0x18, 0xe2, 0x21, 0x80, 0xc0, 0xc7]
-
 
 [split.central.matrix]
 matrix_type = "normal"
