@@ -3,7 +3,7 @@ name = "Toykit"
 product_name = "Toykit"
 vendor_id = 0x4c4b
 product_id = 0x4643
-manufacturer = "rmk"
+manufacturer = "PKK"
 chip = "nrf52840"
 
 [layout]
