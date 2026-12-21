@@ -148,7 +148,7 @@ morse_profile_max_num = 16
 max_patterns_per_key = 4
 macro_space_size = 1024
 debounce_time = 5
-num_ble_profiles = 6
+ble_profiles_num = 6
 
 [split.central]
 rows = 4
