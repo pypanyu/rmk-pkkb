@@ -137,6 +137,7 @@ connection = "ble"
 
 [ble]
 enabled = true
+battery_adc_pin = "vddh"
 
 # Vial 可编辑的 combo / tap-dance 容量
 [rmk]
