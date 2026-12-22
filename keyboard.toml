@@ -120,7 +120,7 @@ split_peripherals_num = 2
 
 [host]
 vial_enabled = true
-unlock_keys = [[0, 0], [0, 1]]
+insecure = true
 
 [ble]
 enabled = true
@@ -162,8 +162,8 @@ render_interval = 40
 min_render_interval = 10
 [split.central.display.protocol.i2c]
 instance = "TWISPI0"
-scl = "P0_17"
-sda = "P0_20"
+scl = "P1_02"
+sda = "P1_07"
 
 # Left half becomes peripheral 0 (originally the central half).
 [[split.peripheral]]
