@@ -26,7 +26,7 @@ path = "src/lib.rs"
 # report "unexpected cfg condition value" warnings and `BleState` would be
 # reported as unused (because the gated `transport_from_ctx` block would
 # always be dead).
-rmk = { git = "https://github.com/rmk-rs/rmk", rev = "f8da2742971d048e0080e57d69d98f00a859e4e9", default-features = false, features = [
+rmk = { git = "https://github.com/rmk-rs/rmk", rev = "64b308ee7c2ba56c934400016372a69a9e8d9184", default-features = false, features = [
     "defmt",
     "storage",
     "vial",
@@ -52,7 +52,7 @@ rmk = { git = "https://github.com/rmk-rs/rmk", rev = "f8da2742971d048e0080e57d69
 # `DisplayEvent`. Pinned to the same commit as the `rmk` dep so cargo
 # resolves to a single revision; the `_ble` + `split` features mirror
 # what `rmk` enables transitively.
-rmk-types = { git = "https://github.com/rmk-rs/rmk", rev = "f8da2742971d048e0080e57d69d98f00a859e4e9", features = [
+rmk-types = { git = "https://github.com/rmk-rs/rmk", rev = "64b308ee7c2ba56c934400016372a69a9e8d9184", features = [
     "_ble",
     "split",
 ] }
@@ -81,18 +81,18 @@ dongle-display = {
 }
 
 # nRF52 BLE stack (same as the RMK nrf52840 split example).
-nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "f54b6389ffa2750d4d3a4f5435660cb66b47e51a", features = [
+nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
     "defmt",
     "peripheral",
     "central",
     "nrf52840",
 ] }
-nrf-mpsl = { git = "https://github.com/alexmoon/nrf-sdc", rev = "f54b6389ffa2750d4d3a4f5435660cb66b47e51a", features = [
+nrf-mpsl = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
     "defmt",
     "critical-section-impl",
     "nrf52840",
 ] }
-bt-hci = { version = "0.9", features = ["defmt"] }
+bt-hci = { version = "0.11", features = ["defmt"] }
 
 cortex-m = "0.7.7"
 cortex-m-rt = "0.7.5"
@@ -101,7 +101,6 @@ embassy-nrf = { version = "0.11", features = [
     "defmt",
     "nrf52840",
     "time-driver-rtc1",
-    "gpiote",
     "unstable-pac",
     "nfc-pins-as-gpio",
     "time",
@@ -156,3 +155,17 @@ debug = true
 opt-level = "z"
 overflow-checks = false
 lto = "fat"
+
+# Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
+[patch.crates-io]
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-hal-internal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-nrf                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }

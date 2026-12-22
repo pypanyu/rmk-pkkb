@@ -110,13 +110,13 @@ _ _ _ _ _ _ _ _ _ _
 '''
 
 [rmk]
-combo_max_num = 32
-combo_max_length = 4
+max_combos = 32
+max_combo_keys = 4
 debounce_time = 5
-morse_max_num = 32
+max_morses = 32
 max_patterns_per_key = 4
 # Tell RMK there are two peripherals connecting to the dongle (central).
-split_peripherals_num = 2
+num_split_peripherals = 2
 
 [host]
 vial_enabled = true
@@ -124,7 +124,6 @@ insecure = true
 
 [ble]
 enabled = true
-battery_adc_pin = "vddh"
 
 [storage]
 enabled = true
@@ -149,6 +148,9 @@ col_offset = 0
 [split.central.matrix]
 matrix_type = "direct_pin"
 direct_pins = []
+
+[split.central.battery]
+battery_adc_pin = "vddh"
 
 # Small OLED on the dongle, driven by the custom bongocat renderer.
 [split.central.display]
@@ -177,6 +179,8 @@ bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
+[split.peripheral.battery]
+battery_adc_pin = "vddh"
 
 # Right half becomes peripheral 1 (originally the peripheral half).
 [[split.peripheral]]
@@ -190,3 +194,5 @@ bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
+[split.peripheral.battery]
+battery_adc_pin = "vddh"
