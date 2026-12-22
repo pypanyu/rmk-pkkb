@@ -1,17 +1,5 @@
 name: Build Toykit v2 dongle firmware
 
-# Builds the firmware directly with `cargo build` (NOT the official
-# `rmk-rs/rmk` reusable workflow). Reason: the reusable workflow installs the
-# *published* `rmkit` CLI, which still depends on `rmk-config` 0.6.0 and cannot
-# parse the `[split.central.display]` section added for the bongocat OLED.
-#
-# This workflow builds against the `rmk` crate pinned to git `main` in
-# Cargo.toml, whose `rmk_central`/`rmk_peripheral` macros DO understand
-# `display`. No `rmkit` CLI is involved, so the parse error cannot occur.
-#
-# NOTE: the first build compiles RMK (and the whole nRF BLE stack) from source
-# and can take 15-25 minutes. Later runs are served from cargo cache.
-
 on:
   workflow_dispatch:
   push:
@@ -20,9 +8,9 @@ on:
 
 env:
   RUST_MIN_STACK: "67108864"
-- name: Apply bongocat blit fix
-  run: |
-    git apply patches/fix-bongocat-blit.patch
+  # trouble's P-256 cortex-m4 C code is built by cc-rs; point it at the
+  # cross compiler explicitly (there is no clang fallback for -none-eabi).
+  CC_thumbv7em_none_eabihf: arm-none-eabi-gcc
 
 jobs:
   build:
@@ -31,13 +19,24 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: thumbv7em-none-eabihf
           components: llvm-tools, rustfmt
 
-      - name: Install build tools (flip-link, cargo-make, objcopy, hex-to-uf2)
-        run: cargo install flip-link cargo-make cargo-binutils cargo-hex-to-uf2
+      - name: Install ARM build tools (nRF)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi clang libclang-dev llvm
+          # Bindgen discovers headers with clang and parses them with libclang.
+          # Both must come from the same LLVM installation.
+          llvm_bindir=$(/usr/bin/llvm-config --bindir)
+          llvm_libdir=$(/usr/bin/llvm-config --libdir)
+          echo "CLANG_PATH=$llvm_bindir/clang" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$llvm_libdir" >> "$GITHUB_ENV"
+
+      - name: Install build tools (flip-link, cargo-binutils, hex-to-uf2)
+        run: cargo install --locked flip-link cargo-binutils cargo-hex-to-uf2
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
@@ -45,13 +44,22 @@ jobs:
       - name: Build firmware (release) — central + 2 peripherals
         run: cargo build --release
 
-      - name: Generate .uf2 / .hex for all three images
-        run: cargo make uf2
+      - name: Generate .hex for all three images
+        run: |
+          for bin in central peripheral peripheral2; do
+            cargo objcopy --release --target thumbv7em-none-eabihf --bin "$bin" -- -O ihex "rmk-${bin}.hex"
+          done
+
+      - name: Convert .hex to .uf2
+        run: |
+          for bin in central peripheral peripheral2; do
+            cargo hex-to-uf2 --input-path "rmk-${bin}.hex" --output-path "rmk-${bin}.uf2" --family nrf52840
+          done
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v7
         with:
           name: toykit-dongle-firmware
           path: |
-            *.uf2
-            *.hex
+            rmk-*.uf2
+            rmk-*.hex
