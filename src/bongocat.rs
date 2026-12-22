@@ -150,10 +150,13 @@ fn controller_battery_event(ctx: &RenderContext) -> DisplayEvent {
 /// enables it transitively for this firmware.
 #[cfg(feature = "_ble")]
 fn transport_from_ctx(ctx: &RenderContext) -> (OutputKind, LinkState) {
-    let ble = ctx.ble_status;
+    // RMK now exposes the unified `ConnectionStatus` (USB state + every BLE
+    // profile + the selected profile) instead of the old `BleStatus`.
+    let profile = ctx.connection.selected;
+    let ble = ctx.connection.selected_profile();
     match ble.state {
-        BleState::Advertising => (OutputKind::Ble { profile: ble.profile }, LinkState::Searching),
-        BleState::Connected => (OutputKind::Ble { profile: ble.profile }, LinkState::Connected),
+        BleState::Advertising => (OutputKind::Ble { profile }, LinkState::Searching),
+        BleState::Connected => (OutputKind::Ble { profile }, LinkState::Connected),
         BleState::Inactive => (OutputKind::Usb, LinkState::Disconnected),
     }
 }
@@ -216,7 +219,7 @@ fn push_peripheral_batteries(display: &mut DongleDisplay, ctx: &RenderContext) {
 }
 
 impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
-    fn render<D: DrawTarget<Color = BinaryColor>>(
+    async fn render<D: DrawTarget<Color = BinaryColor>>(
         &mut self,
         ctx: &RenderContext,
         target: &mut D,
