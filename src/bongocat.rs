@@ -209,15 +209,16 @@ fn action_char(action: Action) -> Option<char> {
     }
 }
 
-/// `BatteryStatus` -> `87%` / `--`.
+/// `BatteryStatus` -> `87` / `--`.
+///
+/// No `%` sign: `L:87 R:92` is 9 glyphs (53 px), so it stays clear of the cat
+/// sprite which starts at x = 66; with `%` it would be 11 glyphs (65 px) and
+/// the last pixel would touch the sprite.
 fn push_battery(line: &mut Line, status: Option<&BatteryStatus>) {
     match status {
         Some(BatteryStatus::Available {
             level: Some(level), ..
-        }) => {
-            line.push_decimal(*level);
-            line.push_char('%');
-        }
+        }) => line.push_decimal(*level),
         _ => line.push_str("--"),
     }
 }
