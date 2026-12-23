@@ -12,7 +12,7 @@
 ## 代码结构（遵循 RMK 的 split dongle 示例）
 
 ```
-keyboard.toml            # 配置：split.central= dongle + [split.central.display]
+keyboard.toml            # 唯一配置源：split.central= dongle + [split.central.display]
 vial.json                # 原样保留（Vial 配置）
 Cargo.toml               # rmk 依赖开启 display + ssd1306，并导出本 crate 的 renderer
 build.rs / memory.x      # 链接脚本 + Vial 配置生成
@@ -22,7 +22,7 @@ rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
 src/
   lib.rs                 # 导出 BongoCatRenderer
   bongocat.rs            # 自定义 DisplayRenderer：画 bongocat 并随按键动画
-  central.rs             # dongle 入口（手工展开的 #[rmk_central] 产物，见下方说明）
+  central.rs             # dongle 入口（#[rmk_central]，配置全部来自 keyboard.toml）
   peripheral.rs          # 左半体（#[rmk_peripheral(id = 0)]）
   peripheral2.rs         # 右半体（#[rmk_peripheral(id = 1)]）
 ```
@@ -50,23 +50,21 @@ sda = "P0_20"
 
 ## 你需要确认/修改的地方
 
-1. **OLED 的 I2C 引脚**：上面默认 `TWISPI0`、`P0_17`(SCL)/`P0_20`(SDA)，
-   请改成你 dongle 板子上实际接 OLED 的引脚。屏幕分辨率若不是 `128x64`
+1. **OLED 的 I2C 引脚**：当前是 `TWISPI0`、`P0_17`(SCL)/`P0_20`(SDA)。
+   这两行是唯一事实源——`#[rmk_central]` 直接按它生成 `Twim::new(TWISPI0, scl, sda, ...)`，
+   改引脚只改这里，不用动源码。屏幕分辨率若不是 `128x64`
    （如 `128x32`），改 `size` 并相应调整 `src/bongocat.rs` 里的坐标。
-   注意：`src/central.rs` 是手工展开的产物，实际编译进去的是其中
-   `Twim::new(TWISPI0, P1_02, P1_07, ...)`（SCL=P1_02 / SDA=P1_07），
-   两边要一起改。
 2. **dongle 无键矩阵**：central 设成 `rows = 0, cols = 0` + 空
    `direct_pin` 矩阵。如果某个 RMK 版本不允许 0×0 central 矩阵，
    把它改成 `1×1` 的 `direct_pin` 哑矩阵，用一个 dongle 上空闲的 GPIO 即可
    （不影响功能，只是多一个虚拟键）。
 3. **两个半体的 `ble_addr`** 已保留原值，便于它们与 dongle 配对。
    dongle（central）的地址由 RMK 自动生成，两个半体会自动连上它。
-4. **RMK 版本**：`Cargo.toml` 里已按 git rev 锁定到
-   `rmk-rs/rmk@64b308ee7c2ba56c934400016372a69a9e8d9184`（rmk 0.9.0）。
-   该版本的 `#[rmk_central]` 宏在 nRF52 上生成的 I2C 显示初始化仍是旧参数顺序，
-   与 embassy-nrf 0.11 不兼容，因此 `src/central.rs` 是手工展开的产物；
-   改 `keyboard.toml` 后需要重新展开/手改，否则不生效。
+4. **RMK 版本**：`Cargo.toml` 锁定到
+   `pypanyu/rmk@55b3a66707f1f08eda919d11d3644daa0f774c9d`——它是上游
+   `rmk-rs/rmk@64b308ee`（rmk 0.9.0）加一个修复：nRF52 上 `#[rmk_central]`
+   生成的 `Twim::new(...)` 参数顺序正确了（上游那版与 embassy-nrf 0.11 不兼容）。
+   上游修好后把 rev 换回 `rmk-rs/rmk` 即可，`src/central.rs` 不用动。
    详细说明见 `固件修复说明.md`。
 
 ## 构建与烧录
