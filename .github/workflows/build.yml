@@ -60,10 +60,7 @@ jobs:
           done
 
       - name: Size report
-        run: |
-          arm-none-eabi-size target/thumbv7em-none-eabihf/release/central \
-            target/thumbv7em-none-eabihf/release/peripheral \
-            target/thumbv7em-none-eabihf/release/peripheral2
+        run: arm-none-eabi-size target/thumbv7em-none-eabihf/release/central target/thumbv7em-none-eabihf/release/peripheral target/thumbv7em-none-eabihf/release/peripheral2
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v7
@@ -87,16 +84,4 @@ jobs:
             tag="fw-$(date -u +%Y%m%d-%H%M%S)"
           fi
           short_sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
-          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 \
-            rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex \
-            --target "${GITHUB_SHA}" \
-            --title "Toykit v2 firmware ${tag}" \
-            --notes "自动构建 @ ${short_sha}
-
-| 文件 | 板子 |
-| --- | --- |
-| rmk-central.uf2 | dongle（central，插电脑） |
-| rmk-peripheral.uf2 | 左半体（peripheral 0） |
-| rmk-peripheral2.uf2 | 右半体（peripheral 1） |
-
-.hex 为同一次构建的 Intel HEX，给需要 J-Link / nRF Connect 烧录的场合用。"
+          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex --target "${GITHUB_SHA}" --title "Toykit v2 firmware ${tag}" --notes "auto build @ ${short_sha}: central (dongle) / peripheral (left half) / peripheral2 (right half), uf2 + hex. No battery percent or layer lines = old firmware, flash this build."
