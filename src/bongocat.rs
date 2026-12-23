@@ -68,11 +68,11 @@ const CAT_Y: i16 = 2;
 /// Animation speed multiplier. 1 = the sprite's native cadence, 2 = twice as
 /// fast, 3 = three times as fast. This is the knob for "how quickly the cat
 /// reacts to typing".
-const ANIM_TIME_SCALE: u32 = 1;
+const ANIM_TIME_SCALE: u32 = 3;
 
 /// How long (ms) one key press keeps the cat in its fast punching mode.
 /// The fast mode is 4 frames x 50 ms, so ~250 ms plays one full punch.
-const PUNCH_MS: u64 = 280;
+const PUNCH_MS: u64 = 550;
 
 /// How long (ms) the typed character stays on the first line.
 const CHAR_HOLD_MS: u64 = 1500;
