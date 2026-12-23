@@ -122,9 +122,13 @@ num_split_peripherals = 2
 vial_enabled = true
 insecure = true
 
+# NOTE: `battery_adc_pin` must NOT live under [ble]. Since rmk 64b308ee the
+# battery settings are grouped per board (see
+# docs/migration/v09_v10.md: "Battery fields under [ble] ... are no longer
+# accepted"). `BleConfig` is `deny_unknown_fields`, so keeping it here makes
+# the rmk-types build script panic while deserializing this file.
 [ble]
 enabled = true
-battery_adc_pin = "vddh"
 
 [storage]
 enabled = true
@@ -154,6 +158,9 @@ direct_pins = []
 battery_adc_pin = "vddh"
 
 # Small OLED on the dongle, driven by the custom bongocat renderer.
+# NOTE: src/central.rs is a hand-expanded macro output, so the I2C pins that are
+# actually compiled are the ones in `Twim::new(...)` there (P1_02 / P1_07).
+# Keep this block in sync with it.
 [split.central.display]
 driver = "ssd1306"
 size = "128x64"

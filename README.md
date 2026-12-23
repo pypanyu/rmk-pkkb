@@ -18,11 +18,11 @@ Cargo.toml               # rmk 依赖开启 display + ssd1306，并导出本 cra
 build.rs / memory.x      # 链接脚本 + Vial 配置生成
 .cargo/config.toml       # 交叉编译目标 + KEYBOARD_TOML_PATH
 Makefile.toml            # 生成 .uf2 / .hex
-rust-toolchain.toml      # 固定 1.96.0
+rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
 src/
   lib.rs                 # 导出 BongoCatRenderer
   bongocat.rs            # 自定义 DisplayRenderer：画 bongocat 并随按键动画
-  central.rs             # dongle 入口（#[rmk_central] 读取 keyboard.toml）
+  central.rs             # dongle 入口（手工展开的 #[rmk_central] 产物，见下方说明）
   peripheral.rs          # 左半体（#[rmk_peripheral(id = 0)]）
   peripheral2.rs         # 右半体（#[rmk_peripheral(id = 1)]）
 ```
@@ -53,15 +53,21 @@ sda = "P0_20"
 1. **OLED 的 I2C 引脚**：上面默认 `TWISPI0`、`P0_17`(SCL)/`P0_20`(SDA)，
    请改成你 dongle 板子上实际接 OLED 的引脚。屏幕分辨率若不是 `128x64`
    （如 `128x32`），改 `size` 并相应调整 `src/bongocat.rs` 里的坐标。
+   注意：`src/central.rs` 是手工展开的产物，实际编译进去的是其中
+   `Twim::new(TWISPI0, P1_02, P1_07, ...)`（SCL=P1_02 / SDA=P1_07），
+   两边要一起改。
 2. **dongle 无键矩阵**：central 设成 `rows = 0, cols = 0` + 空
    `direct_pin` 矩阵。如果某个 RMK 版本不允许 0×0 central 矩阵，
    把它改成 `1×1` 的 `direct_pin` 哑矩阵，用一个 dongle 上空闲的 GPIO 即可
    （不影响功能，只是多一个虚拟键）。
 3. **两个半体的 `ble_addr`** 已保留原值，便于它们与 dongle 配对。
    dongle（central）的地址由 RMK 自动生成，两个半体会自动连上它。
-4. **RMK 版本**：`display` / `ssd1306` 特性需要较新的 RMK（≥ 0.8 / `main`）。
-   若 `cargo build` 报找不到该 feature，请把 `Cargo.toml` 里 `rmk` 依赖
-   固定到一个带这两个特性的 tag/rev。
+4. **RMK 版本**：`Cargo.toml` 里已按 git rev 锁定到
+   `rmk-rs/rmk@64b308ee7c2ba56c934400016372a69a9e8d9184`（rmk 0.9.0）。
+   该版本的 `#[rmk_central]` 宏在 nRF52 上生成的 I2C 显示初始化仍是旧参数顺序，
+   与 embassy-nrf 0.11 不兼容，因此 `src/central.rs` 是手工展开的产物；
+   改 `keyboard.toml` 后需要重新展开/手改，否则不生效。
+   详细说明见 `固件修复说明.md`。
 
 ## 构建与烧录
 
