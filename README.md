@@ -3,7 +3,8 @@
 在原有 RMK 分体键盘基础上增加了一个 **USB dongle（加密狗）**：
 
 - **dongle（central）**：插在电脑 USB 上，通过 BLE 连接左右两个半体，并在一块
-  小 OLED 上显示 **bongocat**。dongle 本身没有物理按键，所有按键都来自两个半体。
+  小 OLED 上显示：BLE 通道 + 最近按键的字母 + 左右手各自电量 + 当前层级，右侧一只
+  **bongo 猫**（打字时拍鼓）。dongle 本身没有物理按键，所有按键都来自两个半体。
 - **left half（peripheral 0，col_offset 0）**：原来的 central 半体。
 - **right half（peripheral 1，col_offset 5）**：原来的 peripheral 半体。
 
@@ -12,7 +13,7 @@
 ## 代码结构（遵循 RMK 的 split dongle 示例）
 
 ```
-keyboard.toml            # 唯一配置源：split.central= dongle + [split.central.display]
+keyboard.toml            # 配置：split.central= dongle + [split.central.display]
 vial.json                # 原样保留（Vial 配置）
 Cargo.toml               # rmk 依赖开启 display + ssd1306，并导出本 crate 的 renderer
 build.rs / memory.x      # 链接脚本 + Vial 配置生成
@@ -21,7 +22,7 @@ Makefile.toml            # 生成 .uf2 / .hex
 rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
 src/
   lib.rs                 # 导出 BongoCatRenderer
-  bongocat.rs            # 自定义 DisplayRenderer：画 bongocat 并随按键动画
+  bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（文字三行 + bongo 猫）
   central.rs             # dongle 入口（#[rmk_central]，配置全部来自 keyboard.toml）
   peripheral.rs          # 左半体（#[rmk_peripheral(id = 0)]）
   peripheral2.rs         # 右半体（#[rmk_peripheral(id = 1)]）
@@ -44,9 +45,40 @@ sda = "P0_20"
 ```
 
 `renderer` 指向 `src/bongocat.rs` 里实现的 `BongoCatRenderer`
-（`impl DisplayRenderer<BinaryColor>`）。它利用 `RenderContext` 的
-`key_press_latch` / `key_pressed` 字段：每次新按键翻转一帧（敲鼓动画），
-按住时定格在“爪子落下”，空闲时缓慢呼吸。
+（`impl DisplayRenderer<BinaryColor>`）。整屏由它自己画，布局：
+
+```
+BLE0 A              +-----------+
+L:87% R:92%         |  bongo    |
+LAYER 1             |   cat     |
+                    +-----------+
+```
+
+| 行 | 内容 | 数据来源 |
+| --- | --- | --- |
+| 1 | `BLE0`…`BLE2`（BLE 不活跃时 `USB`）+ 最近按键字符（1.5 s 后消失） | `ctx.connection.selected` + `ActionEvent` |
+| 2 | 左手 `L` / 右手 `R` 电量，无数据时 `--` | `ctx.peripheral_batteries[0]` / `[1]` |
+| 3 | 当前层级 | `ctx.layer` |
+| 右 | bongo 猫，按一下拍一轮，空闲呼吸 | `dongle-display` 的 `BongoAnimation` |
+
+两个实现细节：
+
+- **实时字符**要 `ActionEvent`，而 RMK 只有在有人订阅时才编译这条通道，所以
+  `keyboard.toml` 里必须留槽：
+
+  ```toml
+  [event.action]
+  channel_size = 16
+  pubs = 1
+  subs = 2
+  ```
+
+- **左右电量**分别读 `peripheral_batteries[0]` / `[1]`（上游的 single-battery widget
+  只有一个槽，后写的会覆盖前面的，所以不能直接用）。
+
+动画速度：改 `src/bongocat.rs` 顶部的常量。`ANIM_TIME_SCALE`（整体快慢，默认 1）、
+`PUNCH_MS`（按一下拍多久，默认 280 ms）、`CHAR_HOLD_MS`（字母停留多久，默认 1500 ms）；
+整屏刷新节奏由 `keyboard.toml` 的 `render_interval` / `min_render_interval` 控制。
 
 ## 你需要确认/修改的地方
 
@@ -60,7 +92,9 @@ sda = "P0_20"
    （不影响功能，只是多一个虚拟键）。
 3. **两个半体的 `ble_addr`** 已保留原值，便于它们与 dongle 配对。
    dongle（central）的地址由 RMK 自动生成，两个半体会自动连上它。
-4. **RMK 版本**：`Cargo.toml` 锁定到
+4. **动画用哪套 sprite**：`Cargo.toml` 里 `dongle-display` 的 feature，
+   `bongo-cat`（当前）或 `street-fighter`，两者互斥。
+5. **RMK 版本**：`Cargo.toml` 锁定到
    `pypanyu/rmk@55b3a66707f1f08eda919d11d3644daa0f774c9d`——它是上游
    `rmk-rs/rmk@64b308ee`（rmk 0.9.0）加一个修复：nRF52 上 `#[rmk_central]`
    生成的 `Twim::new(...)` 参数顺序正确了（上游那版与 embassy-nrf 0.11 不兼容）。
@@ -92,5 +126,5 @@ cargo make uf2 --release
 RMK 的 `#[rmk_central]` / `#[rmk_peripheral(id=N)]` 宏会读取
 `keyboard.toml` 自动生成键盘 + BLE + USB + 显示逻辑。显示部分由
 `DisplayProcessor` 订阅键盘事件，每当有变化（或到达 `render_interval`）就调用
-`BongoCatRenderer::render`，把当前 `RenderContext` 画到 OLED 上——所以我们只
-要实现一个 `render` 方法就能让小屏显示会随打字敲鼓的 bongocat。
+`BongoCatRenderer::render`，把当前 `RenderContext` 画到 OLED 上——我们只
+要实现一个 `render` 方法，整屏内容（三行文字 + 猫）都由 `src/bongocat.rs` 自己画。
