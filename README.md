@@ -24,7 +24,7 @@ Makefile.toml            # 生成 .uf2 / .hex
 rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
 src/
   lib.rs                 # 导出 BongoCatRenderer
-  bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（5 套主题）
+  bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（文字三行 + bongo 猫）
   central.rs             # dongle 入口（#[rmk_central]，配置全部来自 keyboard.toml）
   peripheral.rs          # 左半体（#[rmk_peripheral(id = 0)]）
   peripheral2.rs         # 右半体（#[rmk_peripheral(id = 1)]）
@@ -47,7 +47,7 @@ sda = "P0_20"
 ```
 
 `renderer` 指向 `src/bongocat.rs` 里实现的 `BongoCatRenderer`
-（`impl DisplayRenderer<BinaryColor>`）。整屏由它自己画，默认（`BONGO`）布局：
+（`impl DisplayRenderer<BinaryColor>`）。整屏由它自己画，布局：
 
 ```
 BLE0 A        +-----------+
@@ -94,14 +94,18 @@ LAYER 1       |   cat     |
 | 4 | `FOCUS` | 顶行 `BLE0` + 右上 `L87 R92`，中间一个大字符，底部居中 `LAYER 1` | 打字时只看刚敲的字 |
 | 5 | `MODERN` | 状态行 `[==] L96 (LAYER 1) R93 [==]` + 分隔线 + 两倍大字 `Qwerty_` | 仪表盘风格，字号最大 |
 
-切换键（已写进 `keyboard.toml` 的 Base 层第 4 行）：
+切换键（已写进 `keyboard.toml` 的 Base 层第 4 行，落在真实的拇指键上）：
 
 ```
-LCtrl User10 LShift Space _ _ LT(2,Space) RAlt User9 Delete
-        ↑ 上一个主题                                   ↑ 下一个主题
+LCtrl _ LShift Space User10 User9 LT(2,Space) RAlt _ Delete
+                          ↑上一套   ↑下一套
 ```
 
 - `User9` = 下一套，`User10` = 上一套，循环切换（`MODERN` → 下一套回到 `BONGO`）。
+- 物理位置：第 4 行只有 8 个真实按键（`vial.json` 的 layout 用 `{'x':1}` / `{'x':2}`
+  跳过了 `3,1`、`3,8`，那两个位置壳子上没有键）。主题键用空格左右两侧的 `3,4` / `3,5`。
+- Vial 的 **User** 面板里已经多了 `Theme Next` / `Theme Prev` 两项，想换位置直接拖到任意键即可
+  （`vial.json` 的 `customKeycodes` 追加了第 9、10 项，对应 `QK_KB_9` / `QK_KB_10`）。
 - 切换瞬间整屏显示 1.2 s 横幅 `THEME` / `BONGO|COMPACT|BARS|FOCUS|MODERN`。
 - 为什么是 9 / 10：dongle 版 RMK 自己占用了 `User0..=User8`（选 BLE 通道、
   上一个/下一个通道、清配对、USB↔BLE、清 peer、dongle profile），
