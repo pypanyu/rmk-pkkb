@@ -10,6 +10,19 @@
 
 整块键盘仍是 `4 行 × 10 列`，keymap 与原工程完全一致。
 
+## 固件在哪下载
+
+不用自己编译：
+
+- **Releases**（推荐）：<https://github.com/pypanyu/rmk-pkkb/releases>
+  每次提交信息里带 `[release]`、或推 `v*` tag、或在 Actions 里手动运行，都会自动建一个
+  release，里面是 `rmk-central.uf2` / `rmk-peripheral.uf2` / `rmk-peripheral2.uf2`
+  以及同名 `.hex`。
+- **Actions 产物**：最新一次 `Build RMK firmware` 的 Artifacts → `toykit-dongle-firmware`。
+- 细节见 [`firmware/README.md`](firmware/README.md)。
+
+三块板子必须来自 **同一次构建**。刷完 dongle 后拔插一次 USB，等半体自动连上。
+
 ## 代码结构（遵循 RMK 的 split dongle 示例）
 
 ```
@@ -20,6 +33,8 @@ build.rs / memory.x      # 链接脚本 + Vial 配置生成
 .cargo/config.toml       # 交叉编译目标 + KEYBOARD_TOML_PATH
 Makefile.toml            # 生成 .uf2 / .hex
 rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
+.github/workflows/       # CI：构建三个 image + 发 Release
+firmware/README.md       # 固件下载/烧录说明
 src/
   lib.rs                 # 导出 BongoCatRenderer
   bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（文字三行 + bongo 猫）
@@ -49,7 +64,7 @@ sda = "P0_20"
 
 ```
 BLE0 A              +-----------+
-L:87 R:92           |  bongo    |
+L:87% R:92%         |  bongo    |
 LAYER 1             |   cat     |
                     +-----------+
 ```
@@ -57,7 +72,7 @@ LAYER 1             |   cat     |
 | 行 | 内容 | 数据来源 |
 | --- | --- | --- |
 | 1 | `BLE0`…`BLE2`（BLE 不活跃时 `USB`）+ 最近按键字符（1.5 s 后消失） | `ctx.connection.selected` + `ActionEvent` |
-| 2 | 左手 `L` / 右手 `R` 电量，无数据时 `--` | `ctx.peripheral_batteries[0]` / `[1]` |
+| 2 | 左手 `L` / 右手 `R` 电量百分比，无数据时 `--` | `ctx.peripheral_batteries[0]` / `[1]` |
 | 3 | 当前层级 | `ctx.layer` |
 | 右 | bongo 猫，按一下拍一轮，空闲呼吸 | `dongle-display` 的 `BongoAnimation` |
 
@@ -80,12 +95,17 @@ LAYER 1             |   cat     |
 `PUNCH_MS`（按一下拍多久，默认 280 ms）、`CHAR_HOLD_MS`（字母停留多久，默认 1500 ms）；
 整屏刷新节奏由 `keyboard.toml` 的 `render_interval` / `min_render_interval` 控制。
 
+画面几何也在同一组常量里：三行文字固定 `x=2`、`y=6 / 22 / 38`，猫的矩形是
+`(CAT_X=68, CAT_Y=2) 56x32`（可见笔画落在 x=71..120）。屏如果不是 `128x64`，
+这几个值要一起改。
+
 ## 你需要确认/修改的地方
 
 1. **OLED 的 I2C 引脚**：当前是 `TWISPI0`、`P0_17`(SCL)/`P0_20`(SDA)。
    这两行是唯一事实源——`#[rmk_central]` 直接按它生成 `Twim::new(TWISPI0, scl, sda, ...)`，
    改引脚只改这里，不用动源码。屏幕分辨率若不是 `128x64`
-   （如 `128x32`），改 `size` 并相应调整 `src/bongocat.rs` 里的坐标。
+   （如 `128x32`），改 `size` 并相应调整 `src/bongocat.rs` 里的坐标
+   （`128x32` 时第三行没位置，需把三行压成 `y=2 / 12 / 22` 或去掉猫）。
 2. **dongle 无键矩阵**：central 设成 `rows = 0, cols = 0` + 空
    `direct_pin` 矩阵。如果某个 RMK 版本不允许 0×0 central 矩阵，
    把它改成 `1×1` 的 `direct_pin` 哑矩阵，用一个 dongle 上空闲的 GPIO 即可
