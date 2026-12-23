@@ -1,3 +1,15 @@
+# Documentation: https://rmk.rs/docs/configuration.html
+#
+# Toykit — 多配列 BLE 分体键盘，USB dongle 架构（无屏幕）。
+#
+# 架构（与 Toykit-v2 dongle 相同）：
+#   * dongle  = split central：插电脑 USB，通过 BLE 连接左右两个半区；
+#               本身没有实体按键（rows/cols = 0），所有按键来自两个半区。
+#   * 左半区（原 central）  = peripheral 0（col_offset 0）
+#   * 右半区（原 peripheral）= peripheral 1（col_offset 5）
+#
+# 固件镜像：`central`（dongle）、`peripheral`（左半区）、`peripheral2`（右半区）。
+
 [keyboard]
 name = "Toykit"
 product_name = "Toykit"
@@ -150,19 +162,38 @@ max_patterns_per_key = 4
 macro_space_size = 1024
 debounce_time = 5
 ble_profiles_num = 6
+# 告诉 RMK dongle(central) 要连接两个半区外设
+split_peripherals_num = 2
 
+# ---------------------------------------------------------------------------
+# Dongle = split central：通过 USB 连电脑、BLE 连两个半区。
+# 本身无按键：rows/cols = 0，配合空的 direct_pin 矩阵，所有按键来自外设。
+# ---------------------------------------------------------------------------
 [split.central]
+rows = 0
+cols = 0
+row_offset = 0
+col_offset = 0
+
+[split.central.matrix]
+matrix_type = "direct_pin"
+direct_pins = []
+
+# 左半区成为 peripheral 0（col_offset 0，沿用原 central 的 BLE 地址与引脚）
+[[split.peripheral]]
 rows = 4
 cols = 5
 row_offset = 0
 col_offset = 0
 ble_addr = [0x18, 0xe2, 0x21, 0x80, 0xc0, 0xc7]
 
-[split.central.matrix]
+[split.peripheral.matrix]
+bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
 
+# 右半区成为 peripheral 1（col_offset 5，沿用原 peripheral 的 BLE 地址与引脚）
 [[split.peripheral]]
 rows = 4
 cols = 5
@@ -175,18 +206,3 @@ bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
-
-[[split.peripheral]]
-rows = 4
-cols = 5
-row_offset = 0
-col_offset = 5
-ble_addr = [0x7e, 0xfe, 0x73, 0x9e, 0x66, 0xe3]
-
-[split.peripheral.matrix]
-bootmagic = [0, 0]
-matrix_type = "normal"
-col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
-row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
-
-
