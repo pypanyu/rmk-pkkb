@@ -1,68 +1,77 @@
-# dongle OLED 主题（4 套）+ 键位一键切换
+# dongle OLED 主题（128×32，5 套，可切换）
 
-适用分支：`Toykit-v2`。实现位置：`src/bongocat.rs`；【唯一配置项：`keyboard.toml` 里那两个 `User` token】。
+屏：SSD1306 128×32、1 bpp。所有主题都在 `src/bongocat.rs` 里手工像素绘制，
+不依赖上游 widget —— 上游 `DisplayState` 只有一个 `battery` 槽，做不到左右手同时显示。
 
-## 1. 四套主题
+## 五套主题
 
-面板是 **128×32** SSD1306（只有 32 px 高，三行文字固定 y = `0 / 10 / 21`）。
+| # | 主题 | 第一行 / 状态行 | 主体 | 适合 |
+| --- | --- | --- | --- | --- |
+| 1 | `BONGO` | `BLE0 A` | `L:87% R:92%` / `LAYER 1` + 右侧 bongo 猫（50×26） | 默认，信息和猫都有 |
+| 2 | `COMPACT` | `BLE0 A` | 三行文字 + 右侧两根竖直电量柱（9×28） | 一眼看电量高低 |
+| 3 | `BARS` | `BLE0 A` | 两根横向电量条（60×5）+ 条下 `L 87%` / `R 92%` + `LAYER 1` | 电量主打 |
+| 4 | `FOCUS` | `BLE0` + 右上 `L87 R92` | 中间一个大字符 + 底部居中 `LAYER 1` | 打字时只看刚敲的字 |
+| 5 | `MODERN` | `[==] L96 (LAYER 1) R93 [==]` + 通栏横线 | 两倍大字回显 `Qwerty_`，带闪烁光标 | 仪表盘风格，字最大 |
 
-| # | 主题 | 屏上内容 |
-| --- | --- | --- |
-| 1 | `BONGO`（默认） | `BLE0 A` / `L:87% R:92%` / `LAYER 1`，右侧 bongo 猫（打字拍鼓） |
-| 2 | `COMPACT` | 同样三行文字，右侧两根竖直电量柱（`x=104` / `x=117`，9×28，自底向上填充） |
-| 3 | `BARS` | 顶行通道+字母；两条横向电量条 `(2,9,60,5)` / `(66,9,60,5)`；条下 `L 87%` / `R 92%`；底部 `LAYER n` |
-| 4 | `FOCUS` | 左上 `BLE0`、右上右对齐 `L87 R92`、中间单个大字符（居中 y=12）、底部居中 `LAYER n` |
+## 切换
 
-三行数据的来源在所有主题里一致：通道 = `ctx.connection.selected`；实时字符 = `ActionEvent`
-（`CHAR_HOLD_MS = 1500` 后消失）；左右电量 = `ctx.peripheral_batteries[0]` / `[1]`（各自独立，
-上游的 single-battery widget 只有一个槽，后写覆盖前写，所以没用它）；层级 = `ctx.layer`。
-
-## 2. 一键切换
-
-`keyboard.toml` Base 层第 4 行：
+`keyboard.toml` 的 Base 层第 4 行已经挂好：
 
 ```
 LCtrl User10 LShift Space _ _ LT(2,Space) RAlt User9 Delete
-        ↑ 上一个主题                                   ↑ 下一个主题
+        ↑ 上一套                                        ↑ 下一套
 ```
 
-- `User9` = 下一套，`User10` = 上一套，首尾循环（`FOCUS` → 下一套回到 `BONGO`）。
-- 只认 `keyboard_event.pressed`，一次敲击只切一次。
-- 切换瞬间整屏显示 1.2 s 横幅：第一行 `THEME`，第二行主题名。
-- 为什么用 9 / 10：dongle 版 RMK 在 `user_action.rs` 里已占用 `User0..=User8`
-  （`0..=NUM_BLE_PROFILES-1` 选通道、`+0` 下一个、`+1` 上一个、`+2` 清配对、
-  `+3` 切 USB/BLE、`+4` 清 peer、`+5` dongle profile）。没注册 handler 的 `User` id
-  是静默 no-op，且不会发 HID 到电脑，所以电脑上不会多出一个字符。
-- toml 里写 `User9` 就够：`rmk-macro` 的 `action_parser.rs` 对 `lower.starts_with("user")`
-  同时接受 `User9` 与 `User(9)`，不需要改 fork 的 pest 文法。
+- `User9` 下一套、`User10` 上一套，`rem_euclid` 循环（`MODERN` → 下一套回 `BONGO`）。
+- 切换时整屏显示 1.2 s 横幅：`THEME` / `BONGO|COMPACT|BARS|FOCUS|MODERN`。
+- 主题只存 RAM，断电复位回 `BONGO`（不写 flash）。
 
-## 3. 实现要点
+为什么用 `User9` / `User10`：dongle 版 RMK 占用 `User0..=User8`（BLE 通道、清配对、
+USB↔BLE、清 peer 等）。未注册 handler 的 `User` id 是静默 no-op，也不发 HID 到电脑，
+所以这两个 id 既不撞功能也不会打出字符。toml 里写 `User9` 即可
+（`rmk-macro` 的 `lower.starts_with("user")` 分支同时认 `User9` 和 `User(9)`）。
 
-- `enum Theme { Bongo, Compact, Bars, Focus }` + `const THEMES: [Theme; 4]`；
-  `BongoCatRenderer` 新增 `theme_idx: usize`、`theme_hint_until_ms: u64`。
-- `poll_events()` 把 `ActionEvent` 一次排空：`User9` → `steps += 1`，`User10` → `steps -= 1`，
-  其余 Action 取字符。**【坑】`sub` 持有 `&mut self.action_sub`，循环体内调 `&mut self`
-  会报 `E0499`，所以先把 `steps` 收进局部变量，循环外再 `step_theme()`。**
-- `step_theme()` 用 `rem_euclid` 循环，并设 `theme_hint_until_ms = now + THEME_HINT_MS(1200)`。
-- 新增绘制小工具：`draw_vbar` / `draw_hbar` / `draw_frame` / `draw_centered` / `draw_right` /
-  `battery_level` / `push_battery_str`（带 `%`）/ `push_battery_short`（不带 `%`）。
-- 主题只存 RAM，断电复位回 `BONGO`（不写 flash，避免反复擦写）。
+## `MODERN` 的状态机
 
-## 4. 加 / 删主题
+`y=10` 是通栏分隔线，`y=13..27` 是主体。主体优先级从高到低：
 
-1. `enum Theme` 加一个成员；
-2. `THEMES` 数组加一项；
-3. `name()` 加一行（横幅文字）；
-4. 写一个新的 `draw_xxx`，并在 `render()` 的 `match theme` 里接上。
+| 条件 | 显示 | 常量 |
+| --- | --- | --- |
+| BLE `Advertising` | `CONNECT` + 1~3 个循环点（400 ms/档） | — |
+| 任一半 ≤ 20 % | 警告三角（11×10）+ `LOW POWER` | `LOW_BATTERY_PCT` |
+| 8 s 无输入 | 爱心 + 16×12 猫脸 + 爱心 | `IDLE_CAT_MS` |
+| 其他 | 最近 9 个字符 ×2 放大 + 500 ms 闪烁光标 | `TYPED_CAP` / `CURSOR_BLINK_MS` |
 
-切换键不用动：`User9` / `User10` 走 `rem_euclid`，按 `THEMES.len()` 自动循环。
+状态行电量数字不带 `%`（`L96` / `R93`）：128 px 内 `L100%` + 居中胶囊 + `R100%` +
+两个电池图标放不下。数值仍是百分比，电池图标左侧填充同步表达高低。
 
-## 5. 验证
+## 加 / 改主题
 
-- 本地：`cargo build --release` → `central` text **458,348** / data **844** / bss **67,408**
-  （比单主题版多约 1.7 KB，全是 4 套绘制代码）。
-- CI：`Build RMK firmware` **#453 SUCCESS**（commit `08849d6`），
-  自动发 Release **`fw-20261223-073415`**（central uf2 897 KB，
-  sha256 `4c334d317b756726ad0b6162d07ab34ed3e55a955ed1f8e5d04ac1a3112d8570`）。
-- 屏上不显示实时字母 / 切主题无效：先查 `keyboard.toml` 的 `[event.action] subs` 是否 ≥ 1
-  （= 0 时 RMK 把 ActionEvent 的发布整段优化掉，实时字母与 `User9`/`User10` 一起失效）。
+1. `enum Theme` 加一个成员，`THEMES` 数组加进去，`name()` 返回横幅用的名字。
+2. 写 `draw_xxx(canvas, ctx, typed, now_ms, idle)`，在 `render()` 的 `match theme` 里挂上。
+3. 想换切换键：改 `keyboard.toml` 里的 `User9` / `User10`。
+
+现成的小工具（都在 `src/bongocat.rs`）：
+
+| 函数 | 用途 |
+| --- | --- |
+| `draw_text` / `draw_centered` / `draw_right` | 5×7 文字，左/居中/右对齐 |
+| `draw_big` / `big_width` | 两倍大字（`Zoom` 把 5×7 放大成 10×14，字宽 12） |
+| `draw_battery_icon` | 横向电池图标 8×6 + 正极帽，按百分比填充 |
+| `draw_capsule` | 圆角胶囊框（宽 = 文字宽 + 12，高 9） |
+| `draw_frame` / `draw_hbar` / `draw_vbar` | 空心框 / 横向条 / 竖直柱 |
+| `draw_warn` / `draw_sprite` | 警告三角 / ASCII art（`#` = 亮） |
+| `push_battery_str` / `push_battery_short` | `87%` / `87` |
+
+## 尺寸与内存
+
+`SCREEN_W=128`、`SCREEN_H=32`、`FB_BYTES=512`（页式 1 bpp framebuffer，SSD1306 原生布局）。
+改成 128×64 的屏需要同时改这三处，并把三行 y 从 `0 / 10 / 21` 放大。
+
+编译体积（`arm-none-eabi-size`，central = dongle）：
+
+| 版本 | text | bss |
+| --- | --- | --- |
+| 单主题（128×32） | 456,680 | 67,392 |
+| 四主题 | 458,348 | 67,408 |
+| 五主题（含 `MODERN`） | 460,492 | 67,424 |

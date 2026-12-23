@@ -5,7 +5,7 @@
 - **dongle（central）**：插在电脑 USB 上，通过 BLE 连接左右两个半体，并在一块
   小 OLED 上显示：BLE 通道 + 最近按键的字母 + 左右手各自电量 + 当前层级，右侧一只
   **bongo 猫**（打字时拍鼓）。dongle 本身没有物理按键，所有按键都来自两个半体。
-  屏上内置 4 套主题（`BONGO` / `COMPACT` / `BARS` / `FOCUS`），可用键盘上的
+  屏上内置 5 套主题（`BONGO` / `COMPACT` / `BARS` / `FOCUS` / `MODERN`），可用键盘上的
   `User9` / `User10` 键一键循环切换，见下文「dongle 主题」。
 - **left half（peripheral 0，col_offset 0）**：原来的 central 半体。
 - **right half（peripheral 1，col_offset 5）**：原来的 peripheral 半体。
@@ -24,7 +24,7 @@ Makefile.toml            # 生成 .uf2 / .hex
 rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
 src/
   lib.rs                 # 导出 BongoCatRenderer
-  bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（文字三行 + bongo 猫）
+  bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（5 套主题）
   central.rs             # dongle 入口（#[rmk_central]，配置全部来自 keyboard.toml）
   peripheral.rs          # 左半体（#[rmk_peripheral(id = 0)]）
   peripheral2.rs         # 右半体（#[rmk_peripheral(id = 1)]）
@@ -47,7 +47,7 @@ sda = "P0_20"
 ```
 
 `renderer` 指向 `src/bongocat.rs` 里实现的 `BongoCatRenderer`
-（`impl DisplayRenderer<BinaryColor>`）。整屏由它自己画，布局：
+（`impl DisplayRenderer<BinaryColor>`）。整屏由它自己画，默认（`BONGO`）布局：
 
 ```
 BLE0 A        +-----------+
@@ -82,9 +82,9 @@ LAYER 1       |   cat     |
 `PUNCH_MS`（按一下拍多久，默认 280 ms）、`CHAR_HOLD_MS`（字母停留多久，默认 1500 ms）；
 整屏刷新节奏由 `keyboard.toml` 的 `render_interval` / `min_render_interval` 控制。
 
-## dongle 主题：4 套，一键切换
+## dongle 主题：5 套，一键切换
 
-屏上不止一种脸，`src/bongocat.rs` 里内置 4 套布局，按键盘上的键就能换：
+屏上不止一种脸，`src/bongocat.rs` 里内置 5 套布局，按键盘上的键就能换：
 
 | # | 主题 | 布局 | 适合 |
 | --- | --- | --- | --- |
@@ -92,6 +92,7 @@ LAYER 1       |   cat     |
 | 2 | `COMPACT` | 同样三行，右侧改成两根竖直电量柱（L 柱 / R 柱，带填充高度） | 想一眼看出电量高低 |
 | 3 | `BARS` | 第一行通道+字母，两根横向电量条，条下 `L 87%` / `R 92%`，底部 `LAYER 1` | 电量主打 |
 | 4 | `FOCUS` | 顶行 `BLE0` + 右上 `L87 R92`，中间一个大字符，底部居中 `LAYER 1` | 打字时只看刚敲的字 |
+| 5 | `MODERN` | 状态行 `[==] L96 (LAYER 1) R93 [==]` + 分隔线 + 两倍大字 `Qwerty_` | 仪表盘风格，字号最大 |
 
 切换键（已写进 `keyboard.toml` 的 Base 层第 4 行）：
 
@@ -100,15 +101,34 @@ LCtrl User10 LShift Space _ _ LT(2,Space) RAlt User9 Delete
         ↑ 上一个主题                                   ↑ 下一个主题
 ```
 
-- `User9` = 下一套，`User10` = 上一套，循环切换（`FOCUS` → 下一套回到 `BONGO`）。
-- 切换瞬间整屏显示 1.2 s 横幅 `THEME` / `BONGO|COMPACT|BARS|FOCUS`。
+- `User9` = 下一套，`User10` = 上一套，循环切换（`MODERN` → 下一套回到 `BONGO`）。
+- 切换瞬间整屏显示 1.2 s 横幅 `THEME` / `BONGO|COMPACT|BARS|FOCUS|MODERN`。
 - 为什么是 9 / 10：dongle 版 RMK 自己占用了 `User0..=User8`（选 BLE 通道、
   上一个/下一个通道、清配对、USB↔BLE、清 peer、dongle profile），
   没注册 handler 的 `User` id 是静默 no-op，所以 9 / 10 不冲突也不会发到电脑上。
 - 换键位只改 `keyboard.toml` 里那两个 token；改配色/布局只改 `src/bongocat.rs`
-  的 `draw_bongo` / `draw_compact` / `draw_bars` / `draw_focus`，
-  想加减主题就改 `enum Theme` + `THEMES` + `name()` + 这 4 个绘制函数。
+  的 `draw_bongo` / `draw_compact` / `draw_bars` / `draw_focus` / `draw_modern`，
+  想加减主题就改 `enum Theme` + `THEMES` + `name()` + 对应的绘制函数。
 - 主题只存在 RAM，断电复位回到 `BONGO`（不写 flash，避免反复擦写）。
+
+### `MODERN` 的四种状态
+
+第二行（分隔线以下）是状态机，优先级从高到低：
+
+| 条件 | 显示 |
+| --- | --- |
+| BLE 在广播（未连上） | `CONNECT` + 1~3 个循环点 |
+| 任一半电量 ≤ 20 % | 警告三角 + `LOW POWER` |
+| 8 s 内没有按键 | 爱心 + 猫脸 + 爱心 |
+| 其他 | 最近敲的字母，两倍放大，末尾 6×2 闪烁光标 |
+
+几个实现取舍：
+
+- 状态行电量用 `L96` / `R93` 不带 `%`：128 px 里 `L100%` + 居中胶囊 + `R100%` +
+  两个电池图标放不下。百分比数值本身还在，电池图标左侧填充同步显示电量高低。
+- 大字是**同一套 5×7 字模放大 2 倍**画的（`Zoom` 包装 `Canvas` 逐像素放大），
+  不是第二套字模表；代价是 `FONT_5X7` 内部会把字符转成大写，所以大字区只显示大写。
+- 电量低于 20 % 时不换主题也能看到 `LOW POWER`，不用盯着数字看。
 
 ## 你需要确认/修改的地方
 
