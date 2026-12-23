@@ -18,11 +18,17 @@
 `keyboard.toml` 的 Base 层第 4 行已经挂好：
 
 ```
-LCtrl User10 LShift Space _ _ LT(2,Space) RAlt User9 Delete
-        ↑ 上一套                                        ↑ 下一套
+LCtrl _ LShift Space User10 User9 LT(2,Space) RAlt _ Delete
+                          ↑上一套   ↑下一套
 ```
 
 - `User9` 下一套、`User10` 上一套，`rem_euclid` 循环（`MODERN` → 下一套回 `BONGO`）。
+- 键位落在 `3,4` / `3,5`（空格左右两侧）。第 4 行物理键只有 8 个：layout 里 `3,1`、`3,8`
+  是 `{'x':1}` / `{'x':2}` 占位，壳子上没有这两个键 —— 早期版本把 `User9` / `User10`
+  放在这两个幽灵位上，所以按不到、Vial 里也看不到。
+- Vial 的 **User** 面板现在含 `Theme Next` / `Theme Prev`（`customKeycodes` 第 9、10 项 =
+  `QK_KB_9` / `QK_KB_10`），可直接拖到任意键。**Vial 的 Matrix Tester 在 dongle 上必然是空的**：
+  dongle 是 `rows=0 cols=0` 的纯接收端，没有矩阵可上报；测键请看电脑是否出字。
 - 切换时整屏显示 1.2 s 横幅：`THEME` / `BONGO|COMPACT|BARS|FOCUS|MODERN`。
 - 主题只存 RAM，断电复位回 `BONGO`（不写 flash）。
 
@@ -75,3 +81,4 @@ USB↔BLE、清 peer 等）。未注册 handler 的 `User` id 是静默 no-op，
 | 单主题（128×32） | 456,680 | 67,392 |
 | 四主题 | 458,348 | 67,408 |
 | 五主题（含 `MODERN`） | 460,492 | 67,424 |
+| 五主题 + Vial 面板加 `Theme Next/Prev` | 460,540 | 67,424 |
