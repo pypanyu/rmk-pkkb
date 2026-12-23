@@ -165,8 +165,8 @@ render_interval = 40
 min_render_interval = 10
 [split.central.display.protocol.i2c]
 instance = "TWISPI0"
-scl = "P1_02"
-sda = "P1_07"
+scl = "P0_17"
+sda = "P0_20"
 
 # Left half becomes peripheral 0 (originally the central half).
 [[split.peripheral]]
