@@ -3,8 +3,11 @@ name: Build Toykit v2 dongle firmware
 on:
   workflow_dispatch:
   push:
-    paths:
-      - "**"
+    branches: ["**"]
+    tags: ["v*"]
+
+permissions:
+  contents: write # needed to publish a GitHub Release from CI
 
 env:
   RUST_MIN_STACK: "67108864"
@@ -41,7 +44,7 @@ jobs:
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
 
-      - name: Build firmware (release) — central + 2 peripherals
+      - name: Build firmware (release) - central + 2 peripherals
         run: cargo build --release
 
       - name: Generate .hex for all three images
@@ -56,6 +59,12 @@ jobs:
             cargo hex-to-uf2 --input-path "rmk-${bin}.hex" --output-path "rmk-${bin}.uf2" --family nrf52840
           done
 
+      - name: Size report
+        run: |
+          arm-none-eabi-size target/thumbv7em-none-eabihf/release/central \
+            target/thumbv7em-none-eabihf/release/peripheral \
+            target/thumbv7em-none-eabihf/release/peripheral2
+
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -63,3 +72,31 @@ jobs:
           path: |
             rmk-*.uf2
             rmk-*.hex
+
+      # Firmware lands in the repo as a Release so it can be downloaded without
+      # cloning: on a v* tag, on a manual run, or on any commit whose message
+      # contains [release].
+      - name: Publish firmware release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="fw-$(date -u +%Y%m%d-%H%M%S)"
+          fi
+          short_sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 \
+            rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex \
+            --target "${GITHUB_SHA}" \
+            --title "Toykit v2 firmware ${tag}" \
+            --notes "自动构建 @ ${short_sha}
+
+| 文件 | 板子 |
+| --- | --- |
+| rmk-central.uf2 | dongle（central，插电脑） |
+| rmk-peripheral.uf2 | 左半体（peripheral 0） |
+| rmk-peripheral2.uf2 | 右半体（peripheral 1） |
+
+.hex 为同一次构建的 Intel HEX，给需要 J-Link / nRF Connect 烧录的场合用。"
