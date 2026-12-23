@@ -47,7 +47,7 @@ use rmk_types::battery::BatteryStatus;
 
 /// OLED resolution declared in `keyboard.toml` -> `[split.central.display]`.
 const SCREEN_W: u16 = 128;
-const SCREEN_H: u16 = 64;
+const SCREEN_H: u16 = 32;
 
 /// Page-major 1-bpp framebuffer size: `128 * 64 / 8`.
 const FB_BYTES: usize = (SCREEN_W as usize) * (SCREEN_H as usize / 8);
