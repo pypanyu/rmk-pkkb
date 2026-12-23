@@ -173,7 +173,7 @@ battery_adc_pin = "vddh"
 # (`Twim::new(TWISPI0, scl, sda, ...)`), so change the pins here only.
 [split.central.display]
 driver = "ssd1306"
-size = "128x64"
+size = "128x32"
 rotation = 0
 # Full Rust path to our renderer (defined in src/bongocat.rs, exported by src/lib.rs).
 renderer = "toykit_dongle::BongoCatRenderer"
