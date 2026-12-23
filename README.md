@@ -5,6 +5,8 @@
 - **dongle（central）**：插在电脑 USB 上，通过 BLE 连接左右两个半体，并在一块
   小 OLED 上显示：BLE 通道 + 最近按键的字母 + 左右手各自电量 + 当前层级，右侧一只
   **bongo 猫**（打字时拍鼓）。dongle 本身没有物理按键，所有按键都来自两个半体。
+  屏上内置 4 套主题（`BONGO` / `COMPACT` / `BARS` / `FOCUS`），可用键盘上的
+  `User9` / `User10` 键一键循环切换，见下文「dongle 主题」。
 - **left half（peripheral 0，col_offset 0）**：原来的 central 半体。
 - **right half（peripheral 1，col_offset 5）**：原来的 peripheral 半体。
 
@@ -57,7 +59,7 @@ LAYER 1       |   cat     |
 | 行 | 内容 | 数据来源 |
 | --- | --- | --- |
 | 1 | `BLE0`…`BLE2`（BLE 不活跃时 `USB`）+ 最近按键字符（1.5 s 后消失） | `ctx.connection.selected` + `ActionEvent` |
-| 2 | 左手 `L` / 右手 `R` 电量百分比，无数据时 `--` | `ctx.peripheral_batteries[0]` / `[1]` |
+| 2 | 左手 `L` / 右手 `R` 电量，无数据时 `--` | `ctx.peripheral_batteries[0]` / `[1]` |
 | 3 | 当前层级 | `ctx.layer` |
 | 右 | bongo 猫，按一下拍一轮，空闲呼吸 | `dongle-display` 的 `BongoAnimation` |
 
@@ -79,6 +81,34 @@ LAYER 1       |   cat     |
 动画速度：改 `src/bongocat.rs` 顶部的常量。`ANIM_TIME_SCALE`（整体快慢，默认 1）、
 `PUNCH_MS`（按一下拍多久，默认 280 ms）、`CHAR_HOLD_MS`（字母停留多久，默认 1500 ms）；
 整屏刷新节奏由 `keyboard.toml` 的 `render_interval` / `min_render_interval` 控制。
+
+## dongle 主题：4 套，一键切换
+
+屏上不止一种脸，`src/bongocat.rs` 里内置 4 套布局，按键盘上的键就能换：
+
+| # | 主题 | 布局 | 适合 |
+| --- | --- | --- | --- |
+| 1 | `BONGO` | `BLE0 A` / `L:87% R:92%` / `LAYER 1` + 右侧 bongo 猫 | 默认，信息最全 + 猫 |
+| 2 | `COMPACT` | 同样三行，右侧改成两根竖直电量柱（L 柱 / R 柱，带填充高度） | 想一眼看出电量高低 |
+| 3 | `BARS` | 第一行通道+字母，两根横向电量条，条下 `L 87%` / `R 92%`，底部 `LAYER 1` | 电量主打 |
+| 4 | `FOCUS` | 顶行 `BLE0` + 右上 `L87 R92`，中间一个大字符，底部居中 `LAYER 1` | 打字时只看刚敲的字 |
+
+切换键（已写进 `keyboard.toml` 的 Base 层第 4 行）：
+
+```
+LCtrl User10 LShift Space _ _ LT(2,Space) RAlt User9 Delete
+        ↑ 上一个主题                                   ↑ 下一个主题
+```
+
+- `User9` = 下一套，`User10` = 上一套，循环切换（`FOCUS` → 下一套回到 `BONGO`）。
+- 切换瞬间整屏显示 1.2 s 横幅 `THEME` / `BONGO|COMPACT|BARS|FOCUS`。
+- 为什么是 9 / 10：dongle 版 RMK 自己占用了 `User0..=User8`（选 BLE 通道、
+  上一个/下一个通道、清配对、USB↔BLE、清 peer、dongle profile），
+  没注册 handler 的 `User` id 是静默 no-op，所以 9 / 10 不冲突也不会发到电脑上。
+- 换键位只改 `keyboard.toml` 里那两个 token；改配色/布局只改 `src/bongocat.rs`
+  的 `draw_bongo` / `draw_compact` / `draw_bars` / `draw_focus`，
+  想加减主题就改 `enum Theme` + `THEMES` + `name()` + 这 4 个绘制函数。
+- 主题只存在 RAM，断电复位回到 `BONGO`（不写 flash，避免反复擦写）。
 
 ## 你需要确认/修改的地方
 
