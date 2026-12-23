@@ -5,7 +5,7 @@
 //! framebuffer and blits it into RMK's `DrawTarget`, so no other scene widget
 //! can overwrite a cell.
 //!
-//! Four themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
+//! Five themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
 //!
 //! ```text
 //!  BONGO                COMPACT              BARS                 FOCUS
@@ -13,6 +13,11 @@
 //!  L:87% R:92%| cat |   L:87% R:92% | | |    [====]  [===]        A
 //!  LAYER 1    +-----+   LAYER 1     | | |    L 87%   R 92%        LAYER 1
 //!                                       LAYER 1
+//!
+//!  MODERN
+//!  [==] L96      (LAYER 1)      R93 [==]
+//!  --------------------------------------
+//!  QWERTY_                                <- 5x7 at 2x
 //! ```
 //!
 //! * `BONGO`   - three text lines + the bongo-cat animation (from the photos).
@@ -21,6 +26,9 @@
 //! * `BARS`    - horizontal battery bars with their percentage under each bar.
 //! * `FOCUS`   - almost blank: the last typed character in the middle, channel
 //!   and battery as small text on the top line.
+//! * `MODERN`  - dashboard: battery icons and a centred LAYER capsule on the
+//!   status row, then one huge line of typed input carrying the state
+//!   (connecting / low power / idle cat / typing).
 //!
 //! Line 1 always shows the active BLE channel (`BLE0` / `BLE1` / `BLE2`, `USB`
 //! when BLE is inactive) plus the character of the most recent key press, shown
@@ -109,6 +117,23 @@ const PUNCH_WPM: u16 = 80;
 const USER_THEME_NEXT: u8 = 9;
 const USER_THEME_PREV: u8 = 10;
 
+/// `MODERN` theme tuning (the dashboard layout: battery icons + layer capsule
+/// on top, one huge line of input underneath).
+///
+/// * typed buffer: 9 chars x 12 px = 108 px, plus a 6 px cursor = 114 px, which
+///   fits the 124 px available from `BIG_X = 2`.
+/// * the big line is the 5x7 font at 2x, i.e. 10x14 glyphs on 12 px advance.
+/// * `LOW_BATTERY_PCT` switches the big line to the warning state.
+/// * `IDLE_CAT_MS` switches it to the cat face when nothing is typed for a while.
+const TYPED_CAP: usize = 9;
+const BIG_SCALE: i16 = 2;
+const BIG_X: i16 = 2;
+const BIG_Y: i16 = 13;
+const BIG_CHAR_W: i16 = 12;
+const CURSOR_BLINK_MS: u64 = 500;
+const LOW_BATTERY_PCT: u8 = 20;
+const IDLE_CAT_MS: u64 = 8_000;
+
 /// Subscriber for `ActionEvent`, which is the only RMK event that carries the
 /// resolved `Action` (i.e. the keycode) rather than just a matrix position.
 ///
@@ -125,9 +150,19 @@ enum Theme {
     Compact,
     Bars,
     Focus,
+    /// Dashboard layout: battery icons + layer capsule + separator + one huge
+    /// line of typed input (also drives the low-battery / connecting / idle
+    /// cat states).
+    Modern,
 }
 
-const THEMES: [Theme; 4] = [Theme::Bongo, Theme::Compact, Theme::Bars, Theme::Focus];
+const THEMES: [Theme; 5] = [
+    Theme::Bongo,
+    Theme::Compact,
+    Theme::Bars,
+    Theme::Focus,
+    Theme::Modern,
+];
 
 impl Theme {
     /// Shown on the banner and used as the `THEME` argument in the docs.
@@ -137,6 +172,7 @@ impl Theme {
             Theme::Compact => "COMPACT",
             Theme::Bars => "BARS",
             Theme::Focus => "FOCUS",
+            Theme::Modern => "MODERN",
         }
     }
 }
@@ -234,6 +270,75 @@ impl Canvas for PageCanvas<'_> {
     }
 }
 
+/// Draws into the same page buffer but magnifies every pixel into a
+/// `scale` x `scale` block, offset by (`ox`, `oy`). That is how the 5x7 font
+/// becomes the `MODERN` theme's 10x14 "big line" without a second font table.
+struct Zoom<'a, 'b> {
+    inner: &'a mut PageCanvas<'b>,
+    scale: i16,
+    ox: i16,
+    oy: i16,
+}
+
+impl Canvas for Zoom<'_, '_> {
+    type Color = BinaryColor;
+
+    fn size(&self) -> DSize {
+        self.inner.size()
+    }
+
+    fn clear(&mut self, color: Self::Color) -> Result<(), CanvasError> {
+        self.inner.clear(color)
+    }
+
+    fn draw_pixel(&mut self, point: DPoint, color: Self::Color) -> Result<(), CanvasError> {
+        for dy in 0..self.scale {
+            for dx in 0..self.scale {
+                let x = self.ox + point.x * self.scale + dx;
+                let y = self.oy + point.y * self.scale + dy;
+                self.inner.draw_pixel(DPoint::new(x, y), color)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_text(
+        &mut self,
+        position: DPoint,
+        text: &str,
+        font: &dyn Font<Self::Color>,
+        color: Self::Color,
+    ) -> Result<(), CanvasError> {
+        font.draw(self, position, text, color)
+    }
+}
+
+/// 16x12 cat face for the `MODERN` theme's idle state ('#' = lit pixel).
+const CAT_FACE: [&str; 12] = [
+    "..#..........#..",
+    "..##........##..",
+    "..###......###..",
+    "..############..",
+    ".#............#.",
+    "#...##....##...#",
+    "#...##....##...#",
+    "#......##......#",
+    "#.....#..#.....#",
+    ".#....####....#.",
+    "..############..",
+    ".....#....#.....",
+];
+
+/// 7x6 heart, drawn either side of [`CAT_FACE`].
+const HEART: [&str; 6] = [
+    ".##.##.",
+    "#######",
+    "#######",
+    ".#####.",
+    "..###..",
+    "...#...",
+];
+
 /// HID usage id -> printable character. Only glyphs that the 5x7 font in
 /// `rmk-dongle-display` actually has are mapped (`A-Z 0-9 space % + - / :`);
 /// everything else (arrows, F-keys, media keys...) is ignored.
@@ -286,7 +391,7 @@ fn push_battery_str(line: &mut Line, level: Option<u8>) {
     }
 }
 
-/// `87` without the percent sign, for the `FOCUS` status line.
+/// `87` without the percent sign, for the `FOCUS` / `MODERN` status lines.
 fn push_battery_short(line: &mut Line, level: Option<u8>) {
     match level {
         Some(level) => line.push_decimal(level),
@@ -359,6 +464,92 @@ fn draw_hbar(canvas: &mut PageCanvas<'_>, x: i16, y: i16, w: i16, h: i16, level:
     }
 }
 
+/// Horizontal battery icon for the `MODERN` status row: 8x6 body + 1 px cap on
+/// the right, filled from the left by `level`. 8 px keeps the outline readable
+/// even at 96-100 %, where a 6 px body would fill up solid.
+fn draw_battery_icon(canvas: &mut PageCanvas<'_>, x: i16, y: i16, level: Option<u8>) {
+    draw_frame(canvas, x, y, 8, 6);
+    for dy in 0..2 {
+        let _ = canvas.draw_pixel(DPoint::new(x + 8, y + 2 + dy), BinaryColor::On);
+    }
+    let Some(level) = level else { return };
+    let filled = (i32::from(level.min(100)) * 6 / 100) as i16;
+    for dx in 0..filled {
+        for dy in 1..5 {
+            let _ = canvas.draw_pixel(DPoint::new(x + 1 + dx, y + dy), BinaryColor::On);
+        }
+    }
+}
+
+/// Rounded capsule with centred text, used for the layer badge.
+fn draw_capsule(canvas: &mut PageCanvas<'_>, text: &str) {
+    let text_w = text_width(text);
+    // 6 px padding each side keeps the first/last glyph clear of the outline,
+    // which is otherwise unreadable in a 5x7 font.
+    let w = text_w + 12;
+    let h = 9;
+    let x = (SCREEN_W as i16 - w) / 2;
+    let y = 0;
+    draw_frame(canvas, x, y, w, h);
+    // Soften the four corners into a capsule silhouette.
+    for corner in [
+        (x, y),
+        (x + w - 1, y),
+        (x, y + h - 1),
+        (x + w - 1, y + h - 1),
+    ] {
+        let _ = canvas.draw_pixel(DPoint::new(corner.0, corner.1), BinaryColor::Off);
+    }
+    let _ = FONT_5X7.draw(canvas, DPoint::new(x + 6, y + 1), text, BinaryColor::On);
+}
+
+/// Warning triangle (11x10) for the low-battery state.
+fn draw_warn(canvas: &mut PageCanvas<'_>, x: i16, y: i16) {
+    for row in 0..10i16 {
+        let span = (row * 5) / 9;
+        let _ = canvas.draw_pixel(DPoint::new(x + 5 - span, y + row), BinaryColor::On);
+        let _ = canvas.draw_pixel(DPoint::new(x + 5 + span, y + row), BinaryColor::On);
+    }
+    for dx in 0..11 {
+        let _ = canvas.draw_pixel(DPoint::new(x + dx, y + 9), BinaryColor::On);
+    }
+    // Exclamation mark: stem + dot.
+    for dy in 0..5 {
+        let _ = canvas.draw_pixel(DPoint::new(x + 5, y + 2 + dy), BinaryColor::On);
+    }
+    let _ = canvas.draw_pixel(DPoint::new(x + 5, y + 8), BinaryColor::On);
+}
+
+/// Draw an ASCII-art sprite ('#' = lit pixel).
+fn draw_sprite(canvas: &mut PageCanvas<'_>, x: i16, y: i16, rows: &[&str]) {
+    for (dy, row) in rows.iter().enumerate() {
+        for (dx, ch) in row.chars().enumerate() {
+            if ch == '#' {
+                let _ = canvas.draw_pixel(
+                    DPoint::new(x + dx as i16, y + dy as i16),
+                    BinaryColor::On,
+                );
+            }
+        }
+    }
+}
+
+/// The `MODERN` big line: the 5x7 font drawn at [`BIG_SCALE`].
+fn draw_big(canvas: &mut PageCanvas<'_>, x: i16, y: i16, text: &str) {
+    let mut zoom = Zoom {
+        inner: canvas,
+        scale: BIG_SCALE,
+        ox: x,
+        oy: y,
+    };
+    let _ = FONT_5X7.draw(&mut zoom, DPoint::new(0, 0), text, BinaryColor::On);
+}
+
+/// Width in px of `text` on the big line.
+fn big_width(chars: usize) -> i16 {
+    (chars as i16) * BIG_CHAR_W - BIG_SCALE
+}
+
 pub struct BongoCatRenderer {
     fb: [u8; FB_BYTES],
     anim: BongoAnimation,
@@ -382,6 +573,11 @@ pub struct BongoCatRenderer {
     theme_idx: usize,
     /// While `now < theme_hint_until_ms` the banner replaces the normal UI.
     theme_hint_until_ms: u64,
+    /// Last [`TYPED_CAP`] printable characters, for the `MODERN` big line.
+    typed: [u8; TYPED_CAP],
+    typed_len: usize,
+    /// When the last printable key arrived, for the idle cat face.
+    last_key_ms: u64,
 }
 
 impl Default for BongoCatRenderer {
@@ -398,6 +594,9 @@ impl Default for BongoCatRenderer {
             action_sub: None,
             theme_idx: 0,
             theme_hint_until_ms: 0,
+            typed: [0u8; TYPED_CAP],
+            typed_len: 0,
+            last_key_ms: 0,
         }
     }
 }
@@ -435,10 +634,30 @@ impl BongoCatRenderer {
         if let Some(ch) = new_char {
             self.last_char = Some(ch);
             self.char_until_ms = now_ms.saturating_add(CHAR_HOLD_MS);
+            self.last_key_ms = now_ms;
+            self.push_typed(ch);
         }
         if steps != 0 {
             self.step_theme(steps, now_ms);
         }
+    }
+
+    /// Append one character to the `MODERN` big line, shifting left when full.
+    fn push_typed(&mut self, ch: char) {
+        if !ch.is_ascii_graphic() && ch != ' ' {
+            return;
+        }
+        if self.typed_len == TYPED_CAP {
+            self.typed.copy_within(1.., 0);
+            self.typed_len -= 1;
+        }
+        self.typed[self.typed_len] = ch as u8;
+        self.typed_len += 1;
+    }
+
+    /// The `MODERN` big line content.
+    fn typed_str(&self) -> &str {
+        core::str::from_utf8(&self.typed[..self.typed_len]).unwrap_or("")
     }
 
     /// Move `delta` themes along the cycle and show the banner.
@@ -621,6 +840,108 @@ impl BongoCatRenderer {
         draw_centered(canvas, 24, layer.as_str());
     }
 
+    /// `MODERN`: dashboard layout.
+    ///
+    /// ```text
+    /// [==] L96      (LAYER 2)      R93 [==]
+    /// --------------------------------------
+    /// QWERTY_                        <- 5x7 at 2x, 9 chars + blinking cursor
+    /// ```
+    ///
+    /// Battery numbers drop the `%` on purpose: `L100%` + a centred capsule +
+    /// `R100%` + two icons does not fit in 128 px.
+    ///
+    /// The big line carries the state:
+    /// * BLE profile advertising -> `CONNECT` + animated dots;
+    /// * either half <= `LOW_BATTERY_PCT` -> warning triangle + `LOW POWER`;
+    /// * no printable key for `IDLE_CAT_MS` -> cat face flanked by hearts;
+    /// * otherwise -> the typed buffer + a blinking cursor.
+    fn draw_modern(
+        canvas: &mut PageCanvas<'_>,
+        ctx: &RenderContext,
+        typed: &str,
+        now_ms: u64,
+        idle: bool,
+    ) {
+        let left = battery_level(ctx, 0);
+        let right = battery_level(ctx, 1);
+
+        // ---- status row: [==] L96 (LAYER n) R93 [==] ----
+        // No vertical separators: on 128 px they crowd the capsule, and the
+        // battery icons already delimit the row visually.
+        draw_battery_icon(canvas, 0, 1, left);
+        let mut l = Line::new();
+        l.push_char('L');
+        push_battery_short(&mut l, left);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(11, 1), l.as_str(), BinaryColor::On);
+
+        let mut layer = Line::new();
+        layer.push_str("LAYER ");
+        layer.push_decimal(ctx.layer);
+        draw_capsule(canvas, layer.as_str());
+
+        let mut r = Line::new();
+        r.push_char('R');
+        push_battery_short(&mut r, right);
+        let rw = text_width(r.as_str());
+        let _ = FONT_5X7.draw(
+            canvas,
+            DPoint::new(116 - rw, 1),
+            r.as_str(),
+            BinaryColor::On,
+        );
+        draw_battery_icon(canvas, 119, 1, right);
+
+        // ---- separator ----
+        for x in 0..SCREEN_W as i16 {
+            let _ = canvas.draw_pixel(DPoint::new(x, 10), BinaryColor::On);
+        }
+
+        // ---- big line ----
+        #[cfg(feature = "_ble")]
+        let connecting = matches!(
+            ctx.connection.selected_profile().state,
+            rmk_types::ble::BleState::Advertising
+        );
+        #[cfg(not(feature = "_ble"))]
+        let connecting = false;
+
+        let low_power = matches!(left, Some(level) if level <= LOW_BATTERY_PCT)
+            || matches!(right, Some(level) if level <= LOW_BATTERY_PCT);
+
+        if connecting {
+            draw_big(canvas, 4, BIG_Y, "CONNECT");
+            // 1..3 dots cycling at 400 ms, like the reference "CONNECTING...".
+            let dots = ((now_ms / 400) % 4).min(3) as i16;
+            for i in 0..dots {
+                let x = 4 + big_width(7) + 4 + i * 7;
+                for dx in 0..4 {
+                    for dy in 0..4 {
+                        let _ = canvas.draw_pixel(DPoint::new(x + dx, 24 + dy), BinaryColor::On);
+                    }
+                }
+            }
+        } else if low_power {
+            draw_warn(canvas, 0, 15);
+            draw_big(canvas, 15, BIG_Y, "LOW POWER");
+        } else if idle {
+            draw_sprite(canvas, 44, 16, &HEART);
+            draw_sprite(canvas, 56, 14, &CAT_FACE);
+            draw_sprite(canvas, 77, 16, &HEART);
+        } else {
+            draw_big(canvas, BIG_X, BIG_Y, typed);
+            // Cursor: a 6x2 bar under the next slot, blinking every 500 ms.
+            if (now_ms / CURSOR_BLINK_MS) % 2 == 0 {
+                let x = BIG_X + big_width(typed.chars().count()) + 2;
+                for dx in 0..6 {
+                    for dy in 0..2 {
+                        let _ = canvas.draw_pixel(DPoint::new(x + dx, 26 + dy), BinaryColor::On);
+                    }
+                }
+            }
+        }
+    }
+
     /// Theme banner: `THEME` over the theme name.
     fn draw_hint(canvas: &mut PageCanvas<'_>, theme: Theme) {
         draw_centered(canvas, 4, "THEME");
@@ -651,6 +972,14 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
         let hint = now_ms < self.theme_hint_until_ms;
         let last_char = self.last_char;
 
+        // Snapshot what the `MODERN` theme needs before `self.fb` is mutably
+        // borrowed by the canvas below.
+        let idle = now_ms.saturating_sub(self.last_key_ms) >= IDLE_CAT_MS;
+        let mut typed_line = Line::new();
+        if let Ok(text) = core::str::from_utf8(&self.typed[..self.typed_len]) {
+            typed_line.push_str(text);
+        }
+
         // ---- draw the whole frame into the local framebuffer ----
         let cat = DRect::new(DPoint::new(CAT_X, CAT_Y), DSize::new(56, 32));
         let anim_state = DisplayState::default();
@@ -669,6 +998,13 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
                     Theme::Compact => Self::draw_compact(&mut canvas, ctx, last_char, show_char),
                     Theme::Bars => Self::draw_bars(&mut canvas, ctx, last_char, show_char),
                     Theme::Focus => Self::draw_focus(&mut canvas, ctx, last_char, show_char),
+                    Theme::Modern => Self::draw_modern(
+                        &mut canvas,
+                        ctx,
+                        typed_line.as_str(),
+                        now_ms,
+                        idle,
+                    ),
                 }
             }
         }
