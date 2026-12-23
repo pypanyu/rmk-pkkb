@@ -4,7 +4,7 @@
 //!
 //! ```text
 //!   BLE0 A            +-----------+
-//!   L:87 R:92         |  bongo    |
+//!   L:87% R:92%       |  bongo    |
 //!   LAYER 1           |   cat     |
 //!                     +-----------+
 //! ```
@@ -12,7 +12,8 @@
 //! * line 1 - active BLE channel (`BLE0` / `BLE1` / `BLE2`, `USB` when BLE is
 //!   inactive) plus the character of the most recent key press, shown for
 //!   [`CHAR_HOLD_MS`] after the press.
-//! * line 2 - left / right half battery, each read from its own slot of
+//! * line 2 - left / right half battery as a percentage (`L:87% R:92%`,
+//!   `--` until the half has reported), each read from its own slot of
 //!   `RenderContext::peripheral_batteries` (unlike the stock dongle widgets,
 //!   which only keep a single battery slot, so the right half used to
 //!   overwrite the left one).
@@ -47,7 +48,7 @@ use rmk_types::battery::BatteryStatus;
 
 /// OLED resolution declared in `keyboard.toml` -> `[split.central.display]`.
 const SCREEN_W: u16 = 128;
-const SCREEN_H: u16 = 32;
+const SCREEN_H: u16 = 64;
 
 /// Page-major 1-bpp framebuffer size: `128 * 64 / 8`.
 const FB_BYTES: usize = (SCREEN_W as usize) * (SCREEN_H as usize / 8);
@@ -59,20 +60,22 @@ const LINE1_Y: i16 = 6;
 const LINE2_Y: i16 = 22;
 const LINE3_Y: i16 = 38;
 
-/// Animation box. `BongoAnimation` draws a 56x32 sprite offset by (3, 3)
+/// Animation box. `BongoAnimation` draws a 50x26 sprite offset by (3, 3)
 /// inside the rect it is handed, so the visible sprite lands at
-/// x = 66..122, y = 5..37 - right of the text, exactly like the photo.
-const CAT_X: i16 = 63;
+/// x = 71..120, y = 5..30 - right of the text, exactly like the photo.
+/// Pushed right by 5 px (was 63) to leave room for the widest battery line
+/// `L:88% R:88%` = 11 glyphs = 65 px, which ends at x = 66.
+const CAT_X: i16 = 68;
 const CAT_Y: i16 = 2;
 
 /// Animation speed multiplier. 1 = the sprite's native cadence, 2 = twice as
 /// fast, 3 = three times as fast. This is the knob for "how quickly the cat
 /// reacts to typing".
-const ANIM_TIME_SCALE: u32 = 3;
+const ANIM_TIME_SCALE: u32 = 1;
 
 /// How long (ms) one key press keeps the cat in its fast punching mode.
 /// The fast mode is 4 frames x 50 ms, so ~250 ms plays one full punch.
-const PUNCH_MS: u64 = 550;
+const PUNCH_MS: u64 = 280;
 
 /// How long (ms) the typed character stays on the first line.
 const CHAR_HOLD_MS: u64 = 1500;
@@ -209,16 +212,17 @@ fn action_char(action: Action) -> Option<char> {
     }
 }
 
-/// `BatteryStatus` -> `87` / `--`.
-///
-/// No `%` sign: `L:87 R:92` is 9 glyphs (53 px), so it stays clear of the cat
-/// sprite which starts at x = 66; with `%` it would be 11 glyphs (65 px) and
-/// the last pixel would touch the sprite.
+/// `BatteryStatus` -> `87%` / `--`. The percent sign is kept (the reference
+/// photo and the user request both show percentages); the widest possible
+/// line `L:88% R:88%` is 11 glyphs = 65 px, which is why the cat sits at 68.
 fn push_battery(line: &mut Line, status: Option<&BatteryStatus>) {
     match status {
         Some(BatteryStatus::Available {
             level: Some(level), ..
-        }) => line.push_decimal(*level),
+        }) => {
+            line.push_decimal(*level);
+            line.push_char('%');
+        }
         _ => line.push_str("--"),
     }
 }
