@@ -10,19 +10,6 @@
 
 整块键盘仍是 `4 行 × 10 列`，keymap 与原工程完全一致。
 
-## 固件在哪下载
-
-不用自己编译：
-
-- **Releases**（推荐）：<https://github.com/pypanyu/rmk-pkkb/releases>
-  每次提交信息里带 `[release]`、或推 `v*` tag、或在 Actions 里手动运行，都会自动建一个
-  release，里面是 `rmk-central.uf2` / `rmk-peripheral.uf2` / `rmk-peripheral2.uf2`
-  以及同名 `.hex`。
-- **Actions 产物**：最新一次 `Build RMK firmware` 的 Artifacts → `toykit-dongle-firmware`。
-- 细节见 [`firmware/README.md`](firmware/README.md)。
-
-三块板子必须来自 **同一次构建**。刷完 dongle 后拔插一次 USB，等半体自动连上。
-
 ## 代码结构（遵循 RMK 的 split dongle 示例）
 
 ```
@@ -33,8 +20,6 @@ build.rs / memory.x      # 链接脚本 + Vial 配置生成
 .cargo/config.toml       # 交叉编译目标 + KEYBOARD_TOML_PATH
 Makefile.toml            # 生成 .uf2 / .hex
 rust-toolchain.toml      # channel = stable（当前 CI/本地均为 1.100.1）
-.github/workflows/       # CI：构建三个 image + 发 Release
-firmware/README.md       # 固件下载/烧录说明
 src/
   lib.rs                 # 导出 BongoCatRenderer
   bongocat.rs            # 自定义 DisplayRenderer：整屏自绘（文字三行 + bongo 猫）
@@ -48,7 +33,7 @@ src/
 ```toml
 [split.central.display]
 driver = "ssd1306"
-size = "128x64"
+size = "128x32"
 rotation = 0
 renderer = "toykit_dongle::BongoCatRenderer"
 render_interval = 40
@@ -63,10 +48,10 @@ sda = "P0_20"
 （`impl DisplayRenderer<BinaryColor>`）。整屏由它自己画，布局：
 
 ```
-BLE0 A              +-----------+
-L:87% R:92%         |  bongo    |
-LAYER 1             |   cat     |
-                    +-----------+
+BLE0 A        +-----------+
+L:87% R:92%   |  bongo    |
+LAYER 1       |   cat     |
+              +-----------+
 ```
 
 | 行 | 内容 | 数据来源 |
@@ -95,17 +80,13 @@ LAYER 1             |   cat     |
 `PUNCH_MS`（按一下拍多久，默认 280 ms）、`CHAR_HOLD_MS`（字母停留多久，默认 1500 ms）；
 整屏刷新节奏由 `keyboard.toml` 的 `render_interval` / `min_render_interval` 控制。
 
-画面几何也在同一组常量里：三行文字固定 `x=2`、`y=6 / 22 / 38`，猫的矩形是
-`(CAT_X=68, CAT_Y=2) 56x32`（可见笔画落在 x=71..120）。屏如果不是 `128x64`，
-这几个值要一起改。
-
 ## 你需要确认/修改的地方
 
 1. **OLED 的 I2C 引脚**：当前是 `TWISPI0`、`P0_17`(SCL)/`P0_20`(SDA)。
    这两行是唯一事实源——`#[rmk_central]` 直接按它生成 `Twim::new(TWISPI0, scl, sda, ...)`，
-   改引脚只改这里，不用动源码。屏幕分辨率若不是 `128x64`
-   （如 `128x32`），改 `size` 并相应调整 `src/bongocat.rs` 里的坐标
-   （`128x32` 时第三行没位置，需把三行压成 `y=2 / 12 / 22` 或去掉猫）。
+   改引脚只改这里，不用动源码。屏幕分辨率就是 `128x32`（4 页、32 px 高），
+   `src/bongocat.rs` 的 `SCREEN_H = 32`、`FB_BYTES = 512`、三行文字 y = `0 / 10 / 21`
+   与它一一对应；换成 128×64 的屏才需要同时改这两处。
 2. **dongle 无键矩阵**：central 设成 `rows = 0, cols = 0` + 空
    `direct_pin` 矩阵。如果某个 RMK 版本不允许 0×0 central 矩阵，
    把它改成 `1×1` 的 `direct_pin` 哑矩阵，用一个 dongle 上空闲的 GPIO 即可
@@ -146,5 +127,5 @@ cargo make uf2 --release
 RMK 的 `#[rmk_central]` / `#[rmk_peripheral(id=N)]` 宏会读取
 `keyboard.toml` 自动生成键盘 + BLE + USB + 显示逻辑。显示部分由
 `DisplayProcessor` 订阅键盘事件，每当有变化（或到达 `render_interval`）就调用
-`BongoCatRenderer::render`，把当前 `RenderContext` 画到 OLED 上——我们只
-要实现一个 `render` 方法，整屏内容（三行文字 + 猫）都由 `src/bongocat.rs` 自己画。
+`BongoCatRenderer::render`，把当前 `RenderContext` 画到 OLED 上——所以我们只
+要实现一个 `render` 方法就能让小屏显示会随打字敲鼓的 bongocat。
