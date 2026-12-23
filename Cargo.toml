@@ -26,7 +26,7 @@ path = "src/lib.rs"
 # report "unexpected cfg condition value" warnings and `BleState` would be
 # reported as unused (because the gated `transport_from_ctx` block would
 # always be dead).
-rmk = { git = "https://github.com/rmk-rs/rmk", rev = "64b308ee7c2ba56c934400016372a69a9e8d9184", default-features = false, features = [
+rmk = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d3644daa0f774c9d", default-features = false, features = [
     "defmt",
     "storage",
     "vial",
@@ -52,7 +52,7 @@ rmk = { git = "https://github.com/rmk-rs/rmk", rev = "64b308ee7c2ba56c9344000163
 # `DisplayEvent`. Pinned to the same commit as the `rmk` dep so cargo
 # resolves to a single revision; the `_ble` + `split` features mirror
 # what `rmk` enables transitively.
-rmk-types = { git = "https://github.com/rmk-rs/rmk", rev = "64b308ee7c2ba56c934400016372a69a9e8d9184", features = [
+rmk-types = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d3644daa0f774c9d", features = [
     "_ble",
     "split",
 ] }
@@ -156,7 +156,6 @@ opt-level = "z"
 overflow-checks = false
 lto = "fat"
 
-# Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 [patch.crates-io]
 embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
