@@ -38,20 +38,11 @@ rmk = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d
     "display",
     "ssd1306",
 ] }
-# Mirror RMK's `_ble` / `split` feature names as empty stubs so the
-# `#[cfg(feature = "_ble")]` / `#[cfg(feature = "split")]` gates inside
-# `bongocat.rs` are valid cfg values. They are enabled by default because
-# this firmware only ever builds with `nrf52840_ble` + `split` on RMK
-# (which transitively pulls the same features into `rmk-types`, exposing
-# the corresponding `RenderContext` fields). If you build this crate with
-# `--no-default-features`, the renderer silently falls back to the USB
-# + Connected transport pill via the `cfg(not(...))` branches.
 
-# Direct dep on rmk-types so we can match the `BatteryStatus` /
-# `ChargeState` / `BleState` enums when bridging `RenderContext` to
-# `DisplayEvent`. Pinned to the same commit as the `rmk` dep so cargo
-# resolves to a single revision; the `_ble` + `split` features mirror
-# what `rmk` enables transitively.
+# Direct dep on rmk-types so we can match the `BatteryStatus` / `ChargeState` /
+# `BleState` enums when reading `RenderContext`. Pinned to the same commit as
+# the `rmk` dep so cargo resolves to a single revision; the `_ble` + `split`
+# features mirror what `rmk` enables transitively.
 rmk-types = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d3644daa0f774c9d", features = [
     "_ble",
     "split",
@@ -60,24 +51,26 @@ rmk-types = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda9
 # Custom renderer dependencies (embedded-graphics primitives + heapless strings).
 embedded-graphics = "0.8"
 heapless = "0.9"
+# Same rev as `rmk` (see [patch.crates-io] below). Only used to name the
+# `pubsub::Subscriber` type of `ActionEvent` in `src/bongocat.rs`.
+embassy-sync = "0.8"
 
 # Display rendering engine: ports the standalone dongle display stack from
 # hitsmaxft/rmk-dongle-display into Toykit-v2.
 #
-# We pin a single commit and only enable `street-fighter` so the source
-# crate pulls in its own embedded-graphics-core (0.4) but NOT its own `rmk`
-# (the `rmk-display` feature is intentionally off, otherwise it would
-# conflict with the Toykit-v2-pinned RMK rev). Animation is selected by
-# feature; the two features are mutually exclusive at compile time inside
-# the source crate:
-#   * `street-fighter` -> character punching animation (current choice)
-#   * `bongo-cat`      -> cat typing on bongo drums
+# We pin a single commit and only enable `bongo-cat` so the source crate pulls
+# in its own embedded-graphics-core (0.4) but NOT its own `rmk` (the
+# `rmk-display` feature is intentionally off, otherwise it would conflict with
+# the Toykit-v2-pinned RMK rev). Animation is selected by feature; the two
+# features are mutually exclusive at compile time inside the source crate:
+#   * `bongo-cat`      -> cat typing on bongo drums (current choice)
+#   * `street-fighter` -> character punching animation
 dongle-display = {
     package = "rmk-dongle-display",
     git = "https://github.com/hitsmaxft/rmk-dongle-display",
     rev = "687cf0e026b74a1add66206c33d4a340d7ad10fb",
     default-features = false,
-    features = ["street-fighter"],
+    features = ["bongo-cat"],
 }
 
 # nRF52 BLE stack (same as the RMK nrf52840 split example).

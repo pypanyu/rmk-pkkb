@@ -118,6 +118,16 @@ max_patterns_per_key = 4
 # Tell RMK there are two peripherals connecting to the dongle (central).
 num_split_peripherals = 2
 
+# The dongle OLED renderer (`src/bongocat.rs`) subscribes to `ActionEvent` to
+# print the character of the last key press. RMK compiles the whole
+# ActionEvent channel out when nobody subscribes (`subs = 0` is the upstream
+# default), so the subscriber slot has to be reserved here. 1 slot is used by
+# the renderer, the second is headroom for RMK's own dongle-side subscribers.
+[event.action]
+channel_size = 16
+pubs = 1
+subs = 2
+
 [host]
 vial_enabled = true
 insecure = true
