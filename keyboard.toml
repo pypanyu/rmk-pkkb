@@ -173,6 +173,9 @@ battery_adc_pin = "vddh"
 # (`Twim::new(TWISPI0, scl, sda, ...)`), so change the pins here only.
 [split.central.display]
 driver = "ssd1306"
+# The dongle panel is 128x32 (4 pages of 8 px), not 128x64.
+# src/bongocat.rs hardcodes the matching geometry: SCREEN_H = 32 and the three
+# text lines sit at y = 0 / 10 / 21.
 size = "128x32"
 rotation = 0
 # Full Rust path to our renderer (defined in src/bongocat.rs, exported by src/lib.rs).
