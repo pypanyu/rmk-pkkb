@@ -1,10 +1,11 @@
 # Documentation: https://rmk.rs/docs/configuration.html
 #
-# Toykit v2 — BLE split keyboard WITH a USB dongle + bongocat OLED.
+# Toykit v2 — BLE split keyboard WITH a USB dongle + multi-theme OLED.
 #
 # Architecture after adding the dongle:
 #   * dongle  = split central : plugged into the PC over USB, talks BLE to the
-#               two keyboard halves, and drives the little OLED showing bongocat.
+#               two keyboard halves, and drives the little OLED showing the
+#               bongocat / theme UI.
 #               It has NO physical keys — every key comes from the two halves.
 #   * left half  (was the old central) = peripheral 0  (col_offset 0)
 #   * right half (was the old peripheral) = peripheral 1 (col_offset 5)
@@ -37,13 +38,21 @@ map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9) (1,0) (1,1) (
 [keymap]
 layers = 8
 
+# Dongle OLED theme keys (see src/bongocat.rs):
+#   User9  = next theme    (right half, bottom row, third from the right)
+#   User10 = previous theme (left half, bottom row, second key)
+# RMK itself uses User0..User8 on a dongle build (BLE profile pick / next /
+# previous / clear bond / toggle USB-BLE / clear peer / dongle profile), and
+# every unhandled User id is a silent no-op, so 9 and 10 are safe.
+# Themes: BONGO -> COMPACT -> BARS -> FOCUS -> BONGO ...
+
 [[keymap.layer]]
 name = "Base"
 keys = '''
 Q W E R T Y U I O P
 A S D F G H J K L Enter
 Z X C V B N M Comma Dot Delete
-LCtrl _ LShift Space _ _ LT(2,Space) RAlt _ Delete
+LCtrl User10 LShift Space _ _ LT(2,Space) RAlt User9 Delete
 '''
 
 [[keymap.layer]]
@@ -119,10 +128,11 @@ max_patterns_per_key = 4
 num_split_peripherals = 2
 
 # The dongle OLED renderer (`src/bongocat.rs`) subscribes to `ActionEvent` to
-# print the character of the last key press. RMK compiles the whole
-# ActionEvent channel out when nobody subscribes (`subs = 0` is the upstream
-# default), so the subscriber slot has to be reserved here. 1 slot is used by
-# the renderer, the second is headroom for RMK's own dongle-side subscribers.
+# print the character of the last key press and to catch the theme keys
+# (`User9` / `User10`). RMK compiles the whole ActionEvent channel out when
+# nobody subscribes (`subs = 0` is the upstream default), so the subscriber
+# slot has to be reserved here. 1 slot is used by the renderer, the second is
+# headroom for RMK's own dongle-side subscribers.
 [event.action]
 channel_size = 16
 pubs = 1
@@ -167,7 +177,7 @@ direct_pins = []
 [split.central.battery]
 battery_adc_pin = "vddh"
 
-# Small OLED on the dongle, driven by the custom bongocat renderer.
+# Small OLED on the dongle, driven by the custom renderer.
 # NOTE: this block is the single source of truth — `#[rmk_central]` in
 # src/central.rs generates the I2C init straight from these pins
 # (`Twim::new(TWISPI0, scl, sda, ...)`), so change the pins here only.
