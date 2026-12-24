@@ -6,8 +6,74 @@ on:
       - "**"
 
 jobs:
+  # 直接编译仓库里的 firmware/ 工程（RMK main pinned 到固定 rev），产出 dongle 架构的三个固件：
+  #   central     -> dongle（split central，无按键，插电脑 USB）
+  #   peripheral  -> 左半区（peripheral id = 0）
+  #   peripheral2 -> 右半区（peripheral id = 1）
+  #
+  # 之前用 rmk-rs/rmk 的 user_build.yml + rmkit 在线生成模板：rmkit 只会拉 rmk-template 的
+  # nrf52840_split 模板（rmk 0.9，只有 central/peripheral 两个 bin，没有 peripheral2），
+  # 所以即使 keyboard.toml 写成了 dongle 架构，也只会产出 2 个 uf2，不是真正的 dongle 固件。
   build:
-    uses: rmk-rs/rmk/.github/workflows/user_build.yml@main
-    with:
-      keyboard_toml_path: "keyboard.toml"
-      vial_json_path: "vial.json"
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+      # nrf-sdc / nrf-mpsl 里的 C 代码用 arm-none-eabi-gcc 交叉编译
+      CC_thumbv7em_none_eabihf: arm-none-eabi-gcc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM toolchain and clang/libclang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi clang libclang-dev llvm
+          # bindgen 需要 libclang，runner 的 llvm 版本会变，这里动态解析它所在目录
+          LIBCLANG=$(dirname "$(find /usr/lib -name 'libclang.so*' 2>/dev/null | head -n1)")
+          echo "LIBCLANG_PATH=$LIBCLANG" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$LIBCLANG"
+
+      # firmware/rust-toolchain.toml 指定 stable；这里装的 stable 需要足够新（embassy 依赖用到新的 stable API）
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: firmware -> target
+
+      - uses: cargo-bins/cargo-binstall@main
+
+      - name: Install flip-link / cargo-make / cargo-binutils / cargo-hex-to-uf2
+        run: cargo binstall flip-link cargo-make cargo-binutils cargo-hex-to-uf2 -y
+
+      - name: Build firmware (central + peripheral + peripheral2)
+        working-directory: firmware
+        run: |
+          unset CC
+          cargo build --release
+          cargo make uf2 --release
+
+      - name: Upload central (dongle) uf2
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toykit-central-dongle_uf2
+          path: firmware/toykit-central.uf2
+
+      - name: Upload peripheral (left) uf2
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toykit-peripheral-left_uf2
+          path: firmware/toykit-peripheral.uf2
+
+      - name: Upload peripheral2 (right) uf2
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toykit-peripheral2-right_uf2
+          path: firmware/toykit-peripheral2.uf2
+
+      - name: Upload hex artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toykit-firmware_hex
+          path: firmware/toykit-*.hex
