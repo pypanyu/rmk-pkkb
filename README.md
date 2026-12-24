@@ -5,7 +5,7 @@
 - **dongle（central）**：插在电脑 USB 上，通过 BLE 连接左右两个半体，并在一块
   小 OLED 上显示：BLE 通道 + 最近按键的字母 + 左右手各自电量 + 当前层级，右侧一只
   **bongo 猫**（打字时拍鼓）。dongle 本身没有物理按键，所有按键都来自两个半体。
-  屏上内置 5 套主题（`BONGO` / `COMPACT` / `BARS` / `FOCUS` / `MODERN`），可用键盘上的
+  屏上内置 6 套主题（`BONGO` / `FOCUS` / `MODERN` / `PIKACHU` / `GUNDAM` / `GAMEBOY`），可用键盘上的
   `User9` / `User10` 键一键循环切换，见下文「dongle 主题」。
 - **left half（peripheral 0，col_offset 0）**：原来的 central 半体。
 - **right half（peripheral 1，col_offset 5）**：原来的 peripheral 半体。
@@ -82,17 +82,18 @@ LAYER 1       |   cat     |
 `PUNCH_MS`（按一下拍多久，默认 280 ms）、`CHAR_HOLD_MS`（字母停留多久，默认 1500 ms）；
 整屏刷新节奏由 `keyboard.toml` 的 `render_interval` / `min_render_interval` 控制。
 
-## dongle 主题：5 套，一键切换
+## dongle 主题：6 套，一键切换
 
-屏上不止一种脸，`src/bongocat.rs` 里内置 5 套布局，按键盘上的键就能换：
+屏上不止一种脸，`src/bongocat.rs` 里内置 6 套布局，按键盘上的键就能换：
 
 | # | 主题 | 布局 | 适合 |
 | --- | --- | --- | --- |
 | 1 | `BONGO` | `BLE0 A` / `L:87% R:92%` / `LAYER 1` + 右侧 bongo 猫 | 默认，信息最全 + 猫 |
-| 2 | `COMPACT` | 同样三行，右侧改成两根竖直电量柱（L 柱 / R 柱，带填充高度） | 想一眼看出电量高低 |
-| 3 | `BARS` | 第一行通道+字母，两根横向电量条，条下 `L 87%` / `R 92%`，底部 `LAYER 1` | 电量主打 |
-| 4 | `FOCUS` | 顶行 `BLE0` + 右上 `L87 R92`，中间一个大字符，底部居中 `LAYER 1` | 打字时只看刚敲的字 |
-| 5 | `MODERN` | 状态行 `[==] L96 (LAYER 1) R93 [==]` + 分隔线 + 两倍大字 `Qwerty_` | 仪表盘风格，字号最大 |
+| 2 | `FOCUS` | 顶行 `BLE0` + 右上 `L87 R92`，中间一个大字符，底部居中 `LAYER 1` | 打字时只看刚敲的字 |
+| 3 | `MODERN` | 状态行 `[==] L96 (LAYER 1) R93 [==]` + 分隔线 + 两倍大字 `Qwerty_` | 仪表盘风格，字号最大 |
+| 4 | `PIKACHU` | 皮卡丘头 + 闪电/精灵球，中间列 `L 88%` / `LAYER 0` / `R 92%`；按键变 `PIKA` / `WPM` / `COMBO` | 萌系，按键有反馈 |
+| 5 | `GUNDAM` | 元祖高达头 + 准星，左侧竖向电量条 + `LYR 1`，右侧 `R 95%` / `SYS`；按键变 `BEAM FIRE` / `WPM` / `FIRE FIRE` | 机甲 HUD |
+| 6 | `GAMEBOY` | 十字键 + 心形 + 砖块 + 掌机 + `LVL 0` / `BASE`；按键变 `+1 COIN` / `WPM` / `+100 XP` | 复古掌机 |
 
 切换键（已写进 `keyboard.toml` 的 Base 层第 4 行，落在真实的拇指键上）：
 
@@ -101,12 +102,12 @@ LCtrl _ LShift Space User10 User9 LT(2,Space) RAlt _ Delete
                           ↑上一套   ↑下一套
 ```
 
-- `User9` = 下一套，`User10` = 上一套，循环切换（`MODERN` → 下一套回到 `BONGO`）。
+- `User9` = 下一套，`User10` = 上一套，循环切换（`GAMEBOY` → 下一套回到 `BONGO`）。
 - 物理位置：第 4 行只有 8 个真实按键（`vial.json` 的 layout 用 `{'x':1}` / `{'x':2}`
   跳过了 `3,1`、`3,8`，那两个位置壳子上没有键）。主题键用空格左右两侧的 `3,4` / `3,5`。
 - Vial 的 **User** 面板里已经多了 `Theme Next` / `Theme Prev` 两项，想换位置直接拖到任意键即可
   （`vial.json` 的 `customKeycodes` 追加了第 9、10 项，对应 `QK_KB_9` / `QK_KB_10`）。
-- 切换瞬间整屏显示 1.2 s 横幅 `THEME` / `BONGO|COMPACT|BARS|FOCUS|MODERN`。
+- 切换瞬间整屏显示 1.2 s 横幅 `THEME` / `BONGO|FOCUS|MODERN|PIKACHU|GUNDAM|GAMEBOY`。
 - 为什么是 9 / 10：dongle 版 RMK 自己占用了 `User0..=User8`（选 BLE 通道、
   上一个/下一个通道、清配对、USB↔BLE、清 peer、dongle profile），
   没注册 handler 的 `User` id 是静默 no-op，所以 9 / 10 不冲突也不会发到电脑上。

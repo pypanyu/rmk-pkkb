@@ -1,17 +1,18 @@
-# dongle OLED 主题（128×32，5 套，可切换）
+# dongle OLED 主题（128×32，6 套，可切换）
 
 屏：SSD1306 128×32、1 bpp。所有主题都在 `src/bongocat.rs` 里手工像素绘制，
 不依赖上游 widget —— 上游 `DisplayState` 只有一个 `battery` 槽，做不到左右手同时显示。
 
-## 五套主题
+## 六套主题
 
 | # | 主题 | 第一行 / 状态行 | 主体 | 适合 |
 | --- | --- | --- | --- | --- |
 | 1 | `BONGO` | `BLE0 A` | `L:87% R:92%` / `LAYER 1` + 右侧 bongo 猫（50×26） | 默认，信息和猫都有 |
-| 2 | `COMPACT` | `BLE0 A` | 三行文字 + 右侧两根竖直电量柱（9×28） | 一眼看电量高低 |
-| 3 | `BARS` | `BLE0 A` | 两根横向电量条（60×5）+ 条下 `L 87%` / `R 92%` + `LAYER 1` | 电量主打 |
-| 4 | `FOCUS` | `BLE0` + 右上 `L87 R92` | 中间一个大字符 + 底部居中 `LAYER 1` | 打字时只看刚敲的字 |
-| 5 | `MODERN` | `[==] L96 (LAYER 1) R93 [==]` + 通栏横线 | 两倍大字回显 `Qwerty_`，带闪烁光标 | 仪表盘风格，字最大 |
+| 2 | `FOCUS` | `BLE0` + 右上 `L87 R92` | 中间一个大字符 + 底部居中 `LAYER 1` | 打字时只看刚敲的字 |
+| 3 | `MODERN` | `[==] L96 (LAYER 1) R93 [==]` + 通栏横线 | 两倍大字回显 `Qwerty_`，带闪烁光标 | 仪表盘风格，字最大 |
+| 4 | `PIKACHU` | `L 88%` + 电池图标 / `LAYER 0` / `R 92%` + 电池图标 | 左侧皮卡丘头（34×30），右侧闪电（12×16）+ 精灵球（14×14）+ 小闪电；按键切换成 `PIKA` / `WPM 115` / `L 88%` + `COMBO` | 萌系，敲键有反馈 |
+| 5 | `GUNDAM` | `L 78%` + 竖向电量条 / `LYR 1` / 右侧 `R 95%` + `SYS` | 中间高达头（24×24，V 天线 + 眼缝 + 嘴格栅），右侧准星（13×13）；按键切换成 `BEAM FIRE` / `WPM 142` / `FIRE FIRE` + 两个准星 | 机甲 HUD |
+| 6 | `GAMEBOY` | `L 80%` + 电池图标 / `LVL 0` / `BASE`，右侧 `R 98%` + `A B` + 信号条 | 十字键（15×15）+ 三颗心 + 底部砖块 + 掌机（20×28）；按键切换成 `+1 COIN` / `WPM 125` / `+100 XP` + 经验条 | 复古掌机 |
 
 ## 切换
 
@@ -22,14 +23,14 @@ LCtrl _ LShift Space User10 User9 LT(2,Space) RAlt _ Delete
                           ↑上一套   ↑下一套
 ```
 
-- `User9` 下一套、`User10` 上一套，`rem_euclid` 循环（`MODERN` → 下一套回 `BONGO`）。
+- `User9` 下一套、`User10` 上一套，`rem_euclid` 循环（`GAMEBOY` → 下一套回 `BONGO`）。
 - 键位落在 `3,4` / `3,5`（空格左右两侧）。第 4 行物理键只有 8 个：layout 里 `3,1`、`3,8`
   是 `{'x':1}` / `{'x':2}` 占位，壳子上没有这两个键 —— 早期版本把 `User9` / `User10`
   放在这两个幽灵位上，所以按不到、Vial 里也看不到。
 - Vial 的 **User** 面板现在含 `Theme Next` / `Theme Prev`（`customKeycodes` 第 9、10 项 =
   `QK_KB_9` / `QK_KB_10`），可直接拖到任意键。**Vial 的 Matrix Tester 在 dongle 上必然是空的**：
   dongle 是 `rows=0 cols=0` 的纯接收端，没有矩阵可上报；测键请看电脑是否出字。
-- 切换时整屏显示 1.2 s 横幅：`THEME` / `BONGO|COMPACT|BARS|FOCUS|MODERN`。
+- 切换时整屏显示 1.2 s 横幅：`THEME` / `BONGO|FOCUS|MODERN|PIKACHU|GUNDAM|GAMEBOY`。
 - 主题只存 RAM，断电复位回 `BONGO`（不写 flash）。
 
 为什么用 `User9` / `User10`：dongle 版 RMK 占用 `User0..=User8`（BLE 通道、清配对、

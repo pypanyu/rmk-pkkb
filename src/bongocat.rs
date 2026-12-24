@@ -5,30 +5,37 @@
 //! framebuffer and blits it into RMK's `DrawTarget`, so no other scene widget
 //! can overwrite a cell.
 //!
-//! Five themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
+//! Six themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
 //!
 //! ```text
-//!  BONGO                COMPACT              BARS                 FOCUS
-//!  BLE0 A     +-----+   BLE0 A      | | |    BLE0 A               BLE0      L87 R92
-//!  L:87% R:92%| cat |   L:87% R:92% | | |    [====]  [===]        A
-//!  LAYER 1    +-----+   LAYER 1     | | |    L 87%   R 92%        LAYER 1
-//!                                       LAYER 1
+//!  BONGO                     FOCUS
+//!  BLE0 A     +-----+        BLE0           L87 R92
+//!  L:87% R:92%| cat |                         A
+//!  LAYER 1    +-----+        LAYER 1
 //!
 //!  MODERN
 //!  [==] L96      (LAYER 1)      R93 [==]
 //!  --------------------------------------
 //!  QWERTY_                                <- 5x7 at 2x
+//!
+//!  PIKACHU                   GUNDAM                   GAMEBOY
+//!  L 88% [==]  .*  (o)       L 78% [##]     R 95%      +-+   L 80% [==]  (A)(B)
+//!  LAYER 0  *        *       LYR 1   \m/    (+)        <^>   LVL 0   |GB|  ||
+//!  R 92% [==]  .*            SYS: BASE                 v v   BASE    (A)(B)
 //! ```
 //!
 //! * `BONGO`   - three text lines + the bongo-cat animation (from the photos).
-//! * `COMPACT` - the same text, but the right side shows two vertical battery
-//!   bars instead of the cat.
-//! * `BARS`    - horizontal battery bars with their percentage under each bar.
 //! * `FOCUS`   - almost blank: the last typed character in the middle, channel
 //!   and battery as small text on the top line.
-//! * `MODERN`  - dashboard: battery icons and a centred LAYER capsule on the
-//!   status row, then one huge line of typed input carrying the state
-//!   (connecting / low power / idle cat / typing).
+//! * `MODERN`  - battery icons, a centred `LAYER` capsule, a separator line and
+//!   a double-height typed character echo with state machine (link / low
+//!   battery / idle cat / typing).
+//! * `PIKACHU` - lightning + pokeball pixel art; press a key and the middle
+//!   column reports `PIKA` / `WPM` / `COMBO`.
+//! * `GUNDAM`  - RX-78-2 style head with a targeting reticle; press a key and it
+//!   fires (`BEAM FIRE` / `WPM` / `FIRE FIRE`).
+//! * `GAMEBOY` - D-pad, hearts and a handheld console; press a key and it turns
+//!   into a score screen (`+1 COIN` / `WPM` / `+100 XP`).
 //!
 //! Line 1 always shows the active BLE channel (`BLE0` / `BLE1` / `BLE2`, `USB`
 //! when BLE is inactive) plus the character of the most recent key press, shown
@@ -147,21 +154,29 @@ type ActionSub = <ActionEvent as SubscribableEvent>::Subscriber;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Theme {
     Bongo,
-    Compact,
-    Bars,
     Focus,
     /// Dashboard layout: battery icons + layer capsule + separator + one huge
     /// line of typed input (also drives the low-battery / connecting / idle
     /// cat states).
     Modern,
+    /// Pikachu head + bolts + pokeball. Holding a key swaps the middle column
+    /// for `PIKA` / `WPM` / `COMBO`.
+    Pikachu,
+    /// RX-78-2 style HUD: V-fin head, reticle and two battery columns.
+    /// Holding a key fires `BEAM FIRE`.
+    Gundam,
+    /// Game Boy handheld: D-pad, hearts, console sprite, A/B buttons.
+    /// Holding a key scores `+1 COIN` / `+100 XP`.
+    Gameboy,
 }
 
-const THEMES: [Theme; 5] = [
+const THEMES: [Theme; 6] = [
     Theme::Bongo,
-    Theme::Compact,
-    Theme::Bars,
     Theme::Focus,
     Theme::Modern,
+    Theme::Pikachu,
+    Theme::Gundam,
+    Theme::Gameboy,
 ];
 
 impl Theme {
@@ -169,10 +184,11 @@ impl Theme {
     fn name(self) -> &'static str {
         match self {
             Theme::Bongo => "BONGO",
-            Theme::Compact => "COMPACT",
-            Theme::Bars => "BARS",
             Theme::Focus => "FOCUS",
             Theme::Modern => "MODERN",
+            Theme::Pikachu => "PIKACHU",
+            Theme::Gundam => "GUNDAM",
+            Theme::Gameboy => "GAMEBOY",
         }
     }
 }
@@ -339,6 +355,188 @@ const HEART: [&str; 6] = [
     "...#...",
 ];
 
+/// 34x30 Pikachu head for the `PIKACHU` theme ('#' = lit pixel).
+const PIKA: [&str; 30] = [
+    ".#######..................#######.",
+    "..######..................######..",
+    "...######................######...",
+    "...######................######...",
+    "....######..............######....",
+    "....#######............#######....",
+    ".....######............######.....",
+    ".....#######..........#######.....",
+    "......######..........######......",
+    "......#######........#######......",
+    ".......#######......#######.......",
+    ".......#######......#######.......",
+    "........#######....#######........",
+    "........#######....#######........",
+    ".........################.........",
+    ".........################.........",
+    ".........#################........",
+    ".......#####################......",
+    "......###.....#######.....###.....",
+    "......###.#...#######.#...###.....",
+    ".....###.......#####.......###....",
+    ".....####.....#######.....####....",
+    ".....####.....#######.....####....",
+    ".....############.############....",
+    ".......#####################......",
+    ".......#######.#####.#######......",
+    ".......########.....########......",
+    ".......#####################......",
+    ".........#################........",
+    "..........###############.........",
+];
+
+/// 24x24 RX-78-2 style head: V-fin, square helmet, eye slits, mouth grille.
+const GUNDAM: [&str; 24] = [
+    "##...................##.",
+    ".##.................##..",
+    "..##...............##...",
+    "...##.............##....",
+    "....###..........##.....",
+    "......##.........##.....",
+    ".......##.......##......",
+    "........##.....##.......",
+    "........##.##.##........",
+    "....################....",
+    "....################....",
+    ".######################.",
+    ".#####...######...#####.",
+    ".#####...######...#####.",
+    ".######################.",
+    ".#####............#####.",
+    ".######################.",
+    ".#####.#..#..#..#.#####.",
+    ".#####.#..#..#..#.#####.",
+    ".######################.",
+    "....#..............#....",
+    "....################....",
+    "........................",
+    "........................",
+];
+
+/// 20x28 Game Boy handheld for the `GAMEBOY` theme.
+const GB: [&str; 28] = [
+    ".##################.",
+    "#..................#",
+    "#..................#",
+    "#..##############..#",
+    "#..#............#..#",
+    "#..#.##.........#..#",
+    "#..#.#..........#..#",
+    "#..#............#..#",
+    "#..#............#..#",
+    "#..#............#..#",
+    "#..#............#..#",
+    "#..#............#..#",
+    "#..#............#..#",
+    "#..##############..#",
+    "#..................#",
+    "#....##............#",
+    "#....##............#",
+    "#..######....###...#",
+    "#..######....###...#",
+    "#..######....###...#",
+    "#....##............#",
+    "#....##.........####",
+    "#...............####",
+    "#...............####",
+    "#..................#",
+    "#...........#.#.#..#",
+    "#..................#",
+    ".##################.",
+];
+
+/// 15x15 D-pad, drawn at the top-left of `GAMEBOY`.
+const DPAD: [&str; 15] = [
+    ".....#####.....",
+    ".....#####.....",
+    ".....#####.....",
+    ".....#####.....",
+    ".....#####.....",
+    "###############",
+    "###############",
+    "#######.#######",
+    "###############",
+    "###############",
+    ".....#####.....",
+    ".....#####.....",
+    ".....#####.....",
+    ".....#####.....",
+    ".....#####.....",
+];
+
+/// 12x16 lightning bolt for `PIKACHU`.
+const BOLT: [&str; 16] = [
+    ".......####.",
+    "......####..",
+    "......####..",
+    ".....####...",
+    "....#####...",
+    "....####....",
+    "...########.",
+    "...#######..",
+    "..#######...",
+    ".....###....",
+    ".....##.....",
+    ".....##.....",
+    "....##......",
+    "....#.......",
+    "............",
+    "............",
+];
+
+/// 7x9 small bolt used as a UI accent.
+const BOLT_S: [&str; 9] = [
+    "..####.",
+    ".####..",
+    "####...",
+    "#######",
+    "...###.",
+    "..###..",
+    ".###...",
+    "###....",
+    "##.....",
+];
+
+/// 14x14 pokeball for `PIKACHU`.
+const POKEBALL: [&str; 14] = [
+    "..............",
+    "....######....",
+    "..##########..",
+    "..##########..",
+    ".############.",
+    ".############.",
+    ".############.",
+    "......##......",
+    ".##..#..#..##.",
+    ".##........##.",
+    "..##......##..",
+    "..####..####..",
+    "....######....",
+    "..............",
+];
+
+/// 13x13 targeting reticle for `GUNDAM`.
+const RETICLE: [&str; 13] = [
+    "......#......",
+    "...#######...",
+    "..#...#...#..",
+    ".#....#....#.",
+    ".#.........#.",
+    ".#.........#.",
+    "####..#..####",
+    ".#.........#.",
+    ".#.........#.",
+    ".#....#....#.",
+    "..#...#...#..",
+    "...#######...",
+    "......#......",
+];
+
+
 /// HID usage id -> printable character. Only glyphs that the 5x7 font in
 /// `rmk-dongle-display` actually has are mapped (`A-Z 0-9 space % + - / :`);
 /// everything else (arrows, F-keys, media keys...) is ignored.
@@ -391,7 +589,7 @@ fn push_battery_str(line: &mut Line, level: Option<u8>) {
     }
 }
 
-/// `87` without the percent sign, for the `FOCUS` / `MODERN` status lines.
+/// `87` without the percent sign, for the `FOCUS` status line.
 fn push_battery_short(line: &mut Line, level: Option<u8>) {
     match level {
         Some(level) => line.push_decimal(level),
@@ -435,19 +633,6 @@ fn draw_frame(canvas: &mut PageCanvas<'_>, x: i16, y: i16, w: i16, h: i16) {
     for dy in 0..h {
         let _ = canvas.draw_pixel(DPoint::new(x, y + dy), BinaryColor::On);
         let _ = canvas.draw_pixel(DPoint::new(x + w - 1, y + dy), BinaryColor::On);
-    }
-}
-
-/// Vertical battery bar: outline plus a fill growing from the bottom.
-fn draw_vbar(canvas: &mut PageCanvas<'_>, x: i16, y: i16, w: i16, h: i16, level: Option<u8>) {
-    draw_frame(canvas, x, y, w, h);
-    let Some(level) = level else { return };
-    let inner_h = h - 2;
-    let filled = (i32::from(level) * i32::from(inner_h) / 100) as i16;
-    for dy in 0..filled {
-        for dx in 1..w - 1 {
-            let _ = canvas.draw_pixel(DPoint::new(x + dx, y + inner_h - dy), BinaryColor::On);
-        }
     }
 }
 
@@ -518,6 +703,32 @@ fn draw_warn(canvas: &mut PageCanvas<'_>, x: i16, y: i16) {
         let _ = canvas.draw_pixel(DPoint::new(x + 5, y + 2 + dy), BinaryColor::On);
     }
     let _ = canvas.draw_pixel(DPoint::new(x + 5, y + 8), BinaryColor::On);
+}
+
+/// 1 px circle outline (midpoint algorithm), used for the `GAMEBOY` A/B keys.
+fn draw_circle(canvas: &mut PageCanvas<'_>, cx: i16, cy: i16, r: i16) {
+    let (mut x, mut y, mut err) = (r, 0i16, 1 - r);
+    while x >= y {
+        for (dx, dy) in [
+            (x, y),
+            (y, x),
+            (-x, y),
+            (-y, x),
+            (-x, -y),
+            (-y, -x),
+            (x, -y),
+            (y, -x),
+        ] {
+            let _ = canvas.draw_pixel(DPoint::new(cx + dx, cy + dy), BinaryColor::On);
+        }
+        y += 1;
+        if err < 0 {
+            err += 2 * y + 1;
+        } else {
+            x -= 1;
+            err += 2 * (y - x) + 1;
+        }
+    }
 }
 
 /// Draw an ASCII-art sprite ('#' = lit pixel).
@@ -766,51 +977,6 @@ impl BongoCatRenderer {
         Self::draw_text_line(canvas, LINE3_Y, &Self::layer_line(ctx));
     }
 
-    /// `COMPACT`: same text, two vertical battery bars on the right.
-    fn draw_compact(
-        canvas: &mut PageCanvas<'_>,
-        ctx: &RenderContext,
-        last_char: Option<char>,
-        show_char: bool,
-    ) {
-        Self::draw_text_line(
-            canvas,
-            LINE1_Y,
-            &Self::channel_line(ctx, last_char, show_char),
-        );
-        Self::draw_text_line(canvas, LINE2_Y, &Self::battery_line(ctx));
-        Self::draw_text_line(canvas, LINE3_Y, &Self::layer_line(ctx));
-        draw_vbar(canvas, 104, 2, 9, 28, battery_level(ctx, 0));
-        draw_vbar(canvas, 117, 2, 9, 28, battery_level(ctx, 1));
-    }
-
-    /// `BARS`: horizontal bars with the percentage under each half.
-    fn draw_bars(
-        canvas: &mut PageCanvas<'_>,
-        ctx: &RenderContext,
-        last_char: Option<char>,
-        show_char: bool,
-    ) {
-        Self::draw_text_line(canvas, 0, &Self::channel_line(ctx, last_char, show_char));
-
-        let left = battery_level(ctx, 0);
-        let right = battery_level(ctx, 1);
-        draw_hbar(canvas, 2, 9, 60, 5, left);
-        draw_hbar(canvas, 66, 9, 60, 5, right);
-
-        let mut line = Line::new();
-        line.push_str("L ");
-        push_battery_str(&mut line, left);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(2, 16), line.as_str(), BinaryColor::On);
-
-        let mut line = Line::new();
-        line.push_str("R ");
-        push_battery_str(&mut line, right);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(66, 16), line.as_str(), BinaryColor::On);
-
-        Self::draw_text_line(canvas, 24, &Self::layer_line(ctx));
-    }
-
     /// `FOCUS`: channel + battery on the top line, the last key in the middle,
     /// layer on the bottom line.
     fn draw_focus(
@@ -942,6 +1108,166 @@ impl BongoCatRenderer {
         }
     }
 
+    /// `PIKACHU`: head on the left, batteries + layer in the middle column,
+    /// bolts and a pokeball on the right. While a key is held the middle
+    /// column becomes `PIKA` / `WPM` / `COMBO`.
+    fn draw_pikachu(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, punching: bool) {
+        let left = battery_level(ctx, 0);
+        let right = battery_level(ctx, 1);
+
+        if punching {
+            draw_sprite(canvas, 0, 2, &PIKA);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(37, 0), "PIKA", BinaryColor::On);
+            draw_sprite(canvas, 72, 0, &BOLT_S);
+            draw_sprite(canvas, 104, 1, &POKEBALL);
+
+            let mut wpm = Line::new();
+            wpm.push_str("WPM ");
+            wpm.push_decimal(PUNCH_WPM as u8);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(37, 10), wpm.as_str(), BinaryColor::On);
+
+            let mut l = Line::new();
+            l.push_str("L ");
+            push_battery_str(&mut l, left);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(37, 21), l.as_str(), BinaryColor::On);
+            draw_battery_icon(canvas, 69, 22, left);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(84, 21), "COMBO", BinaryColor::On);
+            return;
+        }
+
+        draw_sprite(canvas, 0, 1, &PIKA);
+
+        let mut l = Line::new();
+        l.push_str("L ");
+        push_battery_str(&mut l, left);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(37, 0), l.as_str(), BinaryColor::On);
+        draw_battery_icon(canvas, 69, 1, left);
+
+        let mut layer = Line::new();
+        layer.push_str("LAYER ");
+        layer.push_decimal(ctx.layer);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(37, 10), layer.as_str(), BinaryColor::On);
+
+        let mut r = Line::new();
+        r.push_str("R ");
+        push_battery_str(&mut r, right);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(37, 21), r.as_str(), BinaryColor::On);
+        draw_battery_icon(canvas, 69, 22, right);
+
+        draw_sprite(canvas, 84, 0, &BOLT);
+        draw_sprite(canvas, 100, 2, &POKEBALL);
+        draw_sprite(canvas, 100, 19, &BOLT_S);
+    }
+
+    /// `GUNDAM`: battery columns on both edges, the V-fin head in the middle
+    /// and a reticle on the right. While a key is held the head slides left
+    /// and the right side becomes `BEAM FIRE` / `WPM` / `FIRE FIRE`.
+    fn draw_gundam(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, punching: bool) {
+        let left = battery_level(ctx, 0);
+        let right = battery_level(ctx, 1);
+
+        if punching {
+            draw_sprite(canvas, 12, 2, &GUNDAM);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(40, 0), "BEAM FIRE", BinaryColor::On);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(40, 10), "WPM 142", BinaryColor::On);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(40, 21), "FIRE FIRE", BinaryColor::On);
+            draw_sprite(canvas, 112, 1, &RETICLE);
+            draw_sprite(canvas, 112, 16, &RETICLE);
+            return;
+        }
+
+        let mut l = Line::new();
+        l.push_str("L ");
+        push_battery_str(&mut l, left);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(0, 0), l.as_str(), BinaryColor::On);
+        draw_hbar(canvas, 0, 9, 27, 5, left);
+
+        let mut layer = Line::new();
+        layer.push_str("LYR ");
+        layer.push_decimal(ctx.layer);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(0, 16), layer.as_str(), BinaryColor::On);
+
+        draw_sprite(canvas, 52, 2, &GUNDAM);
+
+        let mut r = Line::new();
+        r.push_str("R ");
+        push_battery_str(&mut r, right);
+        let rw = text_width(r.as_str());
+        let _ = FONT_5X7.draw(canvas, DPoint::new(126 - rw, 0), r.as_str(), BinaryColor::On);
+        draw_sprite(canvas, 112, 8, &RETICLE);
+        let _ = FONT_5X7.draw(
+            canvas,
+            DPoint::new(126 - text_width("SYS"), 23),
+            "SYS",
+            BinaryColor::On,
+        );
+    }
+
+    /// `GAMEBOY`: D-pad + hearts + `PLAY` on the left, console in the middle,
+    /// A/B buttons and signal bars on the right. While a key is held it turns
+    /// into a score screen (`+1 COIN` / `WPM` / `+100 XP`).
+    fn draw_gameboy(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, punching: bool) {
+        let left = battery_level(ctx, 0);
+        let right = battery_level(ctx, 1);
+
+        if punching {
+            draw_sprite(canvas, 2, 2, &GB);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(26, 0), "+1 COIN", BinaryColor::On);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(26, 10), "WPM 125", BinaryColor::On);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(26, 21), "+100 XP", BinaryColor::On);
+            draw_hbar(canvas, 26, 29, 36, 3, Some(60));
+            draw_sprite(canvas, 70, 2, &GB);
+            let _ = FONT_5X7.draw(canvas, DPoint::new(94, 4), "TAP", BinaryColor::On);
+            draw_circle(canvas, 96, 18, 3);
+            draw_circle(canvas, 106, 18, 3);
+            return;
+        }
+
+        draw_sprite(canvas, 0, 0, &DPAD);
+        draw_sprite(canvas, 1, 17, &HEART);
+        draw_sprite(canvas, 9, 17, &HEART);
+        draw_sprite(canvas, 17, 17, &HEART);
+        // ground strip under the D-pad (the brick row of the reference art)
+        for bx in [0i16, 6, 12, 18] {
+            for dx in 0..4 {
+                let _ = canvas.draw_pixel(DPoint::new(bx + dx, 26), BinaryColor::On);
+                let _ = canvas.draw_pixel(DPoint::new(bx + dx, 27), BinaryColor::On);
+            }
+        }
+
+        let mut l = Line::new();
+        l.push_str("L ");
+        push_battery_str(&mut l, left);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(24, 0), l.as_str(), BinaryColor::On);
+        draw_battery_icon(canvas, 54, 1, left);
+
+        let mut lvl = Line::new();
+        lvl.push_str("LVL ");
+        lvl.push_decimal(ctx.layer);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(24, 10), lvl.as_str(), BinaryColor::On);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(24, 21), "BASE", BinaryColor::On);
+
+        draw_sprite(canvas, 66, 2, &GB);
+
+        let mut r = Line::new();
+        r.push_str("R ");
+        push_battery_str(&mut r, right);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(88, 0), r.as_str(), BinaryColor::On);
+        draw_battery_icon(canvas, 118, 1, right);
+
+        draw_circle(canvas, 90, 14, 3);
+        draw_circle(canvas, 100, 14, 3);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(88, 22), "A B", BinaryColor::On);
+
+        for (i, h) in [2i16, 4, 6, 8].iter().enumerate() {
+            for dy in 0..*h {
+                let x = 104 + i as i16 * 3;
+                let _ = canvas.draw_pixel(DPoint::new(x, 30 - dy), BinaryColor::On);
+                let _ = canvas.draw_pixel(DPoint::new(x + 1, 30 - dy), BinaryColor::On);
+            }
+        }
+    }
+
     /// Theme banner: `THEME` over the theme name.
     fn draw_hint(canvas: &mut PageCanvas<'_>, theme: Theme) {
         draw_centered(canvas, 4, "THEME");
@@ -968,6 +1294,9 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
         self.update_animation(now_ms);
 
         let theme = THEMES[self.theme_idx.min(THEMES.len() - 1)];
+        // The three sprite themes react to a key press instead of showing the
+        // typed character, so they need the same window the cat uses.
+        let punching = now_ms < self.punch_until_ms;
         let show_char = now_ms < self.char_until_ms;
         let hint = now_ms < self.theme_hint_until_ms;
         let last_char = self.last_char;
@@ -995,9 +1324,10 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
                         Self::draw_bongo(&mut canvas, ctx, last_char, show_char);
                         let _ = anim.draw(&mut canvas, cat, &anim_state);
                     }
-                    Theme::Compact => Self::draw_compact(&mut canvas, ctx, last_char, show_char),
-                    Theme::Bars => Self::draw_bars(&mut canvas, ctx, last_char, show_char),
                     Theme::Focus => Self::draw_focus(&mut canvas, ctx, last_char, show_char),
+                    Theme::Pikachu => Self::draw_pikachu(&mut canvas, ctx, punching),
+                    Theme::Gundam => Self::draw_gundam(&mut canvas, ctx, punching),
+                    Theme::Gameboy => Self::draw_gameboy(&mut canvas, ctx, punching),
                     Theme::Modern => Self::draw_modern(
                         &mut canvas,
                         ctx,
