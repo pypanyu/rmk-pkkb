@@ -21,28 +21,23 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # src/bongocat.rs is a large generated display file (pixel sprites for the
-      # six OLED themes). It cannot be pushed through the API, so .sync/files.txt
-      # lists `https://cdn/...|path` pairs and this step materialises them in the
-      # workspace right after checkout - the build always compiles the latest
-      # sprites even if the sync workflow has not landed yet.
-      - name: Sync generated display source
-        if: hashFiles('.sync/files.txt') != ''
+      # The PIKACHU / GUNDAM OLED artwork lives in tools/patch_dongle_sprites.py:
+      # src/bongocat.rs is a ~48 KB generated display module that cannot be
+      # pushed through the contents API, so the two head sprites are patched in
+      # place after checkout. Doing it here (instead of relying on an external
+      # sync workflow) keeps the build reproducible and offline from CDNs.
+      - name: Patch dongle sprite artwork
         run: |
           set -euo pipefail
-          while IFS='|' read -r url path || [ -n "$url" ]; do
-            [ -z "$url" ] && continue
-            echo "fetch $url -> $path"
-            mkdir -p "$(dirname "$path")"
-            curl -fsSL "$url" -o "$path"
-          done < .sync/files.txt
-          wc -c src/bongocat.rs || true
+          python3 tools/patch_dongle_sprites.py
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A src README.md docs || true
-          if ! git diff --cached --quiet; then
-            git commit -m "feat(dongle): refresh generated display sprites [skip ci]"
-            git push || echo "push skipped (branch protection or race)"
+          git add src/bongocat.rs
+          if git diff --cached --quiet; then
+            echo "sprite tables already current"
+          else
+            git commit -m "feat(dongle): refresh PIKACHU/GUNDAM heads from the sprite patch [skip ci]"
+            git push || echo "push skipped (race or protection); the build still uses the patched source"
           fi
 
       - name: Install Rust toolchain
@@ -108,4 +103,4 @@ jobs:
             tag="fw-$(date -u +%Y%m%d-%H%M%S)"
           fi
           short_sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
-          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex --target "${GITHUB_SHA}" --title "Toykit v2 firmware ${tag}" --notes "auto build @ ${short_sha}: central (dongle) / peripheral (left half) / peripheral2 (right half), uf2 + hex. 6 dongle themes (BONGO/FOCUS/MODERN/PIKACHU/GUNDAM/GAMEBOY), Theme Next/Prev on 3,4 and 3,5."
+          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex --target "${GITHUB_SHA}" --title "Toykit v2 firmware ${tag}" --notes "auto build @ ${short_sha}: central (dongle) / peripheral (left half) / peripheral2 (right half), uf2 + hex. 6 dongle themes (BONGO/FOCUS/MODERN/PIKACHU/GUNDAM/GAMEBOY); Theme Next/Prev on 3,4 and 3,5."
