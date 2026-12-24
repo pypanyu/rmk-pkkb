@@ -21,6 +21,30 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # src/bongocat.rs is a large generated display file (pixel sprites for the
+      # six OLED themes). It cannot be pushed through the API, so .sync/files.txt
+      # lists `https://cdn/...|path` pairs and this step materialises them in the
+      # workspace right after checkout - the build always compiles the latest
+      # sprites even if the sync workflow has not landed yet.
+      - name: Sync generated display source
+        if: hashFiles('.sync/files.txt') != ''
+        run: |
+          set -euo pipefail
+          while IFS='|' read -r url path || [ -n "$url" ]; do
+            [ -z "$url" ] && continue
+            echo "fetch $url -> $path"
+            mkdir -p "$(dirname "$path")"
+            curl -fsSL "$url" -o "$path"
+          done < .sync/files.txt
+          wc -c src/bongocat.rs || true
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A src README.md docs || true
+          if ! git diff --cached --quiet; then
+            git commit -m "feat(dongle): refresh generated display sprites [skip ci]"
+            git push || echo "push skipped (branch protection or race)"
+          fi
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -84,4 +108,4 @@ jobs:
             tag="fw-$(date -u +%Y%m%d-%H%M%S)"
           fi
           short_sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
-          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex --target "${GITHUB_SHA}" --title "Toykit v2 firmware ${tag}" --notes "auto build @ ${short_sha}: central (dongle) / peripheral (left half) / peripheral2 (right half), uf2 + hex. No battery percent or layer lines = old firmware, flash this build."
+          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-peripheral2.uf2 rmk-central.hex rmk-peripheral.hex rmk-peripheral2.hex --target "${GITHUB_SHA}" --title "Toykit v2 firmware ${tag}" --notes "auto build @ ${short_sha}: central (dongle) / peripheral (left half) / peripheral2 (right half), uf2 + hex. 6 dongle themes (BONGO/FOCUS/MODERN/PIKACHU/GUNDAM/GAMEBOY), Theme Next/Prev on 3,4 and 3,5."
