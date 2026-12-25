@@ -1,19 +1,27 @@
 # Documentation: https://rmk.rs/docs/configuration.html
 #
-# Toykit — 多配列 BLE 分体键盘，USB dongle 架构（无屏幕）。
+# Toykit — 多配列 BLE 分体键盘 · 三模（USB / BLE / dongle）架构（无屏幕）。
 #
-# 架构（与 Toykit-v2 dongle 相同）：
-#   * dongle  = split central：插电脑 USB，通过 BLE 连接左右两个半区；
-#               本身没有实体按键（rows/cols = 0），所有按键来自两个半区。
-#   * 左半区（原 central）  = peripheral 0（col_offset 0）
-#   * 右半区（原 peripheral）= peripheral 1（col_offset 5）
+# 架构（RMK main tri-mode dongle）：
+#   * 左半区（带按键）= split central / 键盘主手（键盘本体）：
+#       平时就是普通 RMK 双模键盘（USB 有线 + 6 个 BLE 主机槽位），
+#       并额外带一个只属于 USB dongle 的 BLE 绑定槽位（dongle feature）。
+#       按 User11（SwitchToDongle = User(N+5)，N=6）切到 dongle 槽位，
+#       通过 BLE 把按键发给 dongle 板；长按 User11 5 秒清除 dongle 绑定重新寻找。
+#       左半区电量 = central battery（描述 "Left"），右半区电量经 split 上报。
+#   * 右半区 = peripheral 0（col_offset 5，描述 "Right"）。
+#   * dongle 板 = 单独的 rmk::dongle 接收器固件（firmware/src/dongle.rs），
+#       插电脑 USB 后扫描并绑定键盘主手，把 HID 和 Vial 透传给主机。
+#       拔掉 dongle 数据线后，键盘主手检测到 dongle 断连（或 30 秒内没连上）
+#       会自动切回上一个 BLE 主机槽位，恢复双模（蓝牙直连 / 左半区插线 USB）。
 #
 # 固件镜像（三个 bin，见 firmware/）：
-#   * central     -> dongle
-#   * peripheral  -> 左半区（#[rmk_peripheral(id = 0)]）
-#   * peripheral2 -> 右半区（#[rmk_peripheral(id = 1)]）
+#   * central     -> 左半区（键盘主手，#[rmk_central] + dongle feature）
+#   * peripheral  -> 右半区（#[rmk_peripheral(id = 0)]）
+#   * dongle      -> dongle 板（rmk::dongle 接收器）
 #
-# 配置格式为 RMK main（0.10 开发线）的 schema。
+# 配置格式为 RMK main（0.10 开发线）的 schema；dongle 断连自动回退由
+# firmware/patches/rmk-dongle-autofallback.patch 在构建前打到固定 rev 的 RMK 上。
 
 [keyboard]
 name = "Toykit"
@@ -58,6 +66,7 @@ name = "全1U"
 
 [keymap]
 # 8 层，Vial 里可直接编辑剩余的层
+# 底行右侧 RGui 位置改为 User11 = SwitchToDongle（切到 USB dongle 槽位；长按 5 秒重新配对 dongle）
 layers = 8
 
 
@@ -67,7 +76,7 @@ keys = """
 Q       W       E       R       T       Y       U       I       O       P
 A       S       D       F       G       H       J       K       L      Enter
 Z       X       C       V       B       N       M      Comma   Dot     Slash
-LCtrl   LAlt   LShift  Space   MO(1)   MO(2)  Space    RAlt   RGui   Delete
+LCtrl   LAlt   LShift  Space   MO(1)   MO(2)  Space    RAlt   User11 Delete
 """
 
 # Layer 1~3：数字层
@@ -174,28 +183,18 @@ max_macros = 32
 macro_space_size = 1024
 debounce_time = 5
 num_ble_profiles = 6
-# 告诉 RMK dongle(central) 要连接两个半区外设（不写也会按下面的外设数量自动推导为 2）
-num_split_peripherals = 2
+# RMK 0.10 线里 dongle feature 会顺带启用 rmk-types/rynk 的类型定义（仅用于编译期常量校验，
+# 本固件主机协议仍是 Vial）。当前 8 层多配列 keymap 的 Rynk 最大响应超过默认 488 字节缓冲，
+# 所以显式放大 rynk_buffer_size 通过编译期断言；不影响 Vial 与 dongle 转发。
+rynk_buffer_size = 2048
+# 只有一个从属外设（右半区）；左半区是 central 本身
+num_split_peripherals = 1
 
 # ---------------------------------------------------------------------------
-# Dongle = split central：通过 USB 连电脑、BLE 连两个半区。
-# 本身无按键：rows/cols = 0，配合空的 direct_pin 矩阵，所有按键来自外设。
+# 左半区 = split central（键盘主手 / 键盘本体）：带 4x5 按键矩阵和电量采样，
+# 平时作为普通双模键盘工作，也可以按 User11 切到 dongle 槽位。
 # ---------------------------------------------------------------------------
 [split.central]
-rows = 0
-cols = 0
-row_offset = 0
-col_offset = 0
-
-[split.central.matrix]
-matrix_type = "direct_pin"
-direct_pins = []
-
-# dongle 本身没有电池：显式空表关闭这一侧的电量采样（否则会沿用板级 preset）
-[split.central.battery]
-
-# 左半区成为 peripheral 0（col_offset 0，沿用原 central 的 BLE 地址与引脚）
-[[split.peripheral]]
 rows = 4
 cols = 5
 row_offset = 0
@@ -203,17 +202,17 @@ col_offset = 0
 ble_addr = [0x18, 0xe2, 0x21, 0x80, 0xc0, 0xc7]
 
 # 左半区电量：nRF52840 内部 VDDH 1/5 分压
-[split.peripheral.battery]
+[split.central.battery]
 battery_adc_pin = "vddh"
 battery_user_description = "Left"
 
-[split.peripheral.matrix]
+[split.central.matrix]
 bootmagic = [0, 0]
 matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
 
-# 右半区成为 peripheral 1（col_offset 5，沿用原 peripheral 的 BLE 地址与引脚）
+# 右半区 = peripheral 0（col_offset 5，沿用原 peripheral 的 BLE 地址与引脚）
 [[split.peripheral]]
 rows = 4
 cols = 5
