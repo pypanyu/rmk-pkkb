@@ -6,14 +6,13 @@ on:
       - "**"
 
 jobs:
-  # 直接编译仓库里的 firmware/ 工程（RMK main pinned 到固定 rev），产出 dongle 架构的三个固件：
-  #   central     -> dongle（split central，无按键，插电脑 USB）
-  #   peripheral  -> 左半区（peripheral id = 0）
-  #   peripheral2 -> 右半区（peripheral id = 1）
+  # 直接编译仓库里的 firmware/ 工程（RMK pinned 到固定 rev cc8451e2），产出三模（USB / BLE / dongle）架构的三个镜像：
+  #   central     -> 左半区（键盘主手 / split central，带按键矩阵和 Left 电量；开启 dongle feature，User11 = SwitchToDongle）
+  #   peripheral  -> 右半区（peripheral id = 0，Right 电量）
+  #   dongle      -> dongle 板（rmk::dongle 接收器，插电脑 USB，扫描并绑定键盘主手，转发 HID + Vial）
   #
-  # 之前用 rmk-rs/rmk 的 user_build.yml + rmkit 在线生成模板：rmkit 只会拉 rmk-template 的
-  # nrf52840_split 模板（rmk 0.9，只有 central/peripheral 两个 bin，没有 peripheral2），
-  # 所以即使 keyboard.toml 写成了 dongle 架构，也只会产出 2 个 uf2，不是真正的 dongle 固件。
+  # 构建前会把 firmware/patches/rmk-dongle-autofallback.patch 打到 Cargo 下载的 RMK 源码上：
+  #   dongle 断连（拔掉 dongle 数据线）或 30 秒内未连上 dongle 时，键盘主手自动切回上一个 BLE 主机槽位。
   build:
     runs-on: ubuntu-latest
     env:
@@ -41,36 +40,42 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: firmware -> target
+          # 补丁内容变化时换缓存 key，避免复用未打补丁的 rmk 编译产物
+          key: rmk-dongle-autofallback-${{ hashFiles('firmware/patches/rmk-dongle-autofallback.patch') }}
 
       - uses: cargo-bins/cargo-binstall@main
 
       - name: Install flip-link / cargo-make / cargo-binutils / cargo-hex-to-uf2
         run: cargo binstall flip-link cargo-make cargo-binutils cargo-hex-to-uf2 -y
 
-      - name: Build firmware (central + peripheral + peripheral2)
+      - name: Apply RMK dongle auto-fallback patch
+        working-directory: firmware
+        run: bash scripts/apply-rmk-patch.sh
+
+      - name: Build firmware (central + peripheral + dongle)
         working-directory: firmware
         run: |
           unset CC
           cargo build --release
           cargo make uf2 --release
 
-      - name: Upload central (dongle) uf2
+      - name: Upload central (left half / keyboard main) uf2
         uses: actions/upload-artifact@v4
         with:
-          name: Toykit-central-dongle_uf2
+          name: Toykit-central-left-main_uf2
           path: firmware/toykit-central.uf2
 
-      - name: Upload peripheral (left) uf2
+      - name: Upload peripheral (right half) uf2
         uses: actions/upload-artifact@v4
         with:
-          name: Toykit-peripheral-left_uf2
+          name: Toykit-peripheral-right_uf2
           path: firmware/toykit-peripheral.uf2
 
-      - name: Upload peripheral2 (right) uf2
+      - name: Upload dongle receiver uf2
         uses: actions/upload-artifact@v4
         with:
-          name: Toykit-peripheral2-right_uf2
-          path: firmware/toykit-peripheral2.uf2
+          name: Toykit-dongle-receiver_uf2
+          path: firmware/toykit-dongle.uf2
 
       - name: Upload hex artifacts
         uses: actions/upload-artifact@v4

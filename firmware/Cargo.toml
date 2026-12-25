@@ -1,7 +1,7 @@
 [package]
 name = "toykit"
 version = "0.1.0"
-description = "Toykit split keyboard firmware with USB dongle (RMK)"
+description = "Toykit tri-mode (USB / BLE / dongle) split keyboard firmware (RMK)"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -15,11 +15,20 @@ name = "peripheral"
 path = "src/peripheral.rs"
 
 [[bin]]
-name = "peripheral2"
-path = "src/peripheral2.rs"
+name = "dongle"
+path = "src/dongle.rs"
 
 [dependencies]
-rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682c2ece76ce80556", features = ["nrf52840_ble", "ext_adv", "split", "async_matrix", "adafruit_bl", "subrating"] }
+rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682c2ece76ce80556", features = [
+    "nrf52840_ble",
+    "ext_adv",
+    "split",
+    "async_matrix",
+    "adafruit_bl",
+    "subrating",
+    # tri-mode dongle：键盘主手（左半区）获得 dongle 槽位与 SwitchToDongle 键
+    "dongle",
+] }
 
 embassy-executor = { version = "0.10", features = [
     "defmt",
