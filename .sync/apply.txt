@@ -1,0 +1,5 @@
+https://aka.doubaocdn.com/s/VBG556DqMV|src/bongocat.rs
+https://aka.doubaocdn.com/s/66HH2aK8wT|tools/patch_dongle_sprites.py
+https://aka.doubaocdn.com/s/Lgyf53ZGS1|.github/workflows/build.yml
+https://aka.doubaocdn.com/s/nrpgnloGUm|README.md
+https://aka.doubaocdn.com/s/dzl92lM30i|docs/dongle-themes.md
