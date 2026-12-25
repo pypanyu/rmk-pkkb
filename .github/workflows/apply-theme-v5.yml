@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   apply:
@@ -36,7 +35,7 @@ jobs:
           set -euo pipefail
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/bongocat.rs tools/patch_dongle_sprites.py .github/workflows/build.yml README.md docs/dongle-themes.md
+          git add src/bongocat.rs tools/patch_dongle_sprites.py README.md docs/dongle-themes.md
           if git diff --cached --quiet; then
             echo "no change"
             exit 0
@@ -44,9 +43,9 @@ jobs:
           git commit -m "feat(dongle): drop GUNDAM, static PIKACHU with typed-letter panel, persist theme to flash"
           git push
 
-      - name: Remove the one-off sync plumbing
+      - name: Remove the one-off helper input
         run: |
           set -euo pipefail
-          git rm -q --ignore-unmatch .github/workflows/apply-theme-v5.yml .sync/apply.txt .github/workflows/sync.yml .sync/files.txt .build-trigger
-          git commit -m "chore(ci): drop the obsolete CDN sync workflow and one-off apply helper [skip ci]"
+          git rm -q --ignore-unmatch .sync/apply.txt .build-trigger
+          git commit -m "chore(ci): drop the one-off apply input and stale build trigger [skip ci]"
           git push
