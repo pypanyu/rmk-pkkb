@@ -1,0 +1,90 @@
+diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
+--- a/rmk/src/ble/mod.rs	2026-12-17 20:16:12.674055000 +0800
++++ b/rmk/src/ble/mod.rs	2026-12-25 23:31:25.016804000 +0800
+@@ -364,11 +364,24 @@
+         const FAST_ADV: Duration = Duration::from_secs(30);
+         // Start of the current advertising period; `None` while asleep until input.
+         let mut adv_start = Some(Instant::now());
++        // Last selected host profile (never the dongle slot); used to fall back when
++        // the dongle link goes away so the keyboard keeps working as a BLE keyboard.
++        let mut last_host_profile: u8 = {
++            let current = crate::state::current_profile();
++            if current < crate::NUM_BLE_PROFILES as u8 { current } else { 0 }
++        };
++        // How long the keyboard waits for its dongle before returning to the host profile.
++        #[cfg(feature = "dongle")]
++        const DONGLE_FALLBACK_TIMEOUT: Duration = Duration::from_secs(30);
+         // Let USB detection run before the first advertisement.
+         Timer::after_millis(10).await;
+ 
+         loop {
+             let profile_id = crate::state::current_profile();
++            #[cfg(feature = "dongle")]
++            if profile_id != DONGLE_PROFILE {
++                last_host_profile = profile_id.min(crate::NUM_BLE_PROFILES.saturating_sub(1) as u8);
++            }
+             let name = server.profile_name(profile_id);
+             let local_address = cfg!(feature = "ext_adv")
+                 .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(address, profile_id)));
+@@ -403,8 +416,11 @@
+                     },
+                 };
+                 // Fast advertising stops early, so it restarts at the slow interval.
++                // A dongle that isn't found within the fallback window hands back to the host profile.
+                 let stop = match adv {
+                     Adv::Host { fast: true, .. } => fast_until,
++                    #[cfg(feature = "dongle")]
++                    _ if profile_id == DONGLE_PROFILE => start + DONGLE_FALLBACK_TIMEOUT,
+                     _ => start + ADV_PERIOD,
+                 };
+                 set_stack_bond(stack, bond.as_ref().map(|bond| bond.info.clone()));
+@@ -428,6 +444,18 @@
+             .await
+             {
+                 Either3::First(Ok(gatt_conn)) => gatt_conn,
++                // No dongle answered within the fallback window: return to the previous host profile
++                // instead of staying stuck in the dongle slot.
++                #[cfg(feature = "dongle")]
++                Either3::First(Err(BleHostError::BleHost(Error::Timeout))) if profile_id == DONGLE_PROFILE => {
++                    info!("No dongle connected, falling back to BLE host profile {}", last_host_profile);
++                    profile_manager.set_pairing(None);
++                    set_ble_state(profile_id, BleState::Inactive);
++                    report_activity();
++                    adv_start = Some(Instant::now());
++                    profile_manager.switch_profile(last_host_profile);
++                    continue;
++                }
+                 // Only fast advertising ended; the advertising period continues.
+                 Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
+                     if adv_start.is_some_and(|start| Instant::now() < start + ADV_PERIOD) =>
+@@ -507,6 +535,16 @@
+                         adv_start = Some(Instant::now());
+                     }
+                     set_ble_state(ended, BleState::Inactive);
++                    // The dongle link dropped (dongle unplugged / powered off): automatically return to the
++                    // previous BLE host profile so the keyboard works in its normal dual mode again.
++                    // Skip while a 5s hold on SwitchToDongle is pairing a new dongle.
++                    #[cfg(feature = "dongle")]
++                    if ended == DONGLE_PROFILE && profile_id == DONGLE_PROFILE && !profile_manager.is_pairing(DONGLE_PROFILE) {
++                        info!("Dongle link lost, falling back to BLE host profile {}", last_host_profile);
++                        report_activity();
++                        adv_start = Some(Instant::now());
++                        profile_manager.switch_profile(last_host_profile);
++                    }
+                     continue;
+                 }
+             };
+diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
+--- a/rmk/src/ble_stack/profile.rs	2026-12-17 20:16:12.755090000 +0800
++++ b/rmk/src/ble_stack/profile.rs	2026-12-25 23:31:25.030847000 +0800
+@@ -85,6 +85,10 @@
+         for profile in 0..PROFILES as u8 {
+             set_ble_bonded(profile, manager.bond_info(profile).is_some());
+         }
++        // The dongle slot is a runtime-only selection: after a reboot start on a normal host
++        // profile instead of sitting in the dongle slot with no dongle around.
++        #[cfg(feature = "dongle")]
++        let selected = if selected == crate::channel::DONGLE_PROFILE { 0 } else { selected };
+         select_ble_profile(selected);
+         manager
+     }
