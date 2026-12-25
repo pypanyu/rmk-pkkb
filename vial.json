@@ -62,6 +62,11 @@
             "name": "CLR_PEER",
             "title": "Forget the current bonded split peer(central or peripheral)",
             "shortName": "Clear\nPeer"
+        },
+        {
+            "name": "DONGLE",
+            "title": "Switch to USB dongle (hold 5s to pair another dongle)",
+            "shortName": "Dongle"
         }
     ],
   "layouts": {
