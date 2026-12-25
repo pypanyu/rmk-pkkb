@@ -1,18 +1,17 @@
-# dongle OLED 主题（128×32，6 套，可切换）
+# dongle OLED 主题（128×32，5 套，可切换）
 
 屏：SSD1306 128×32、1 bpp。所有主题都在 `src/bongocat.rs` 里手工像素绘制，
 不依赖上游 widget —— 上游 `DisplayState` 只有一个 `battery` 槽，做不到左右手同时显示。
 
-## 六套主题
+## 五套主题
 
 | # | 主题 | 第一行 / 状态行 | 主体 | 适合 |
 | --- | --- | --- | --- | --- |
 | 1 | `BONGO` | `BLE0 A` | `L:87% R:92%` / `LAYER 1` + 右侧 bongo 猫（50×26） | 默认，信息和猫都有 |
 | 2 | `FOCUS` | `BLE0` + 右上 `L87 R92` | 中间一个大字符 + 底部居中 `LAYER 1` | 打字时只看刚敲的字 |
 | 3 | `MODERN` | `[==] L96 (LAYER 1) R93 [==]` + 通栏横线 | 两倍大字回显 `Qwerty_`，带闪烁光标 | 仪表盘风格，字最大 |
-| 4 | `PIKACHU` | `L 88%` + 电池图标 / `LAYER 0` / `R 92%` + 电池图标 | 左侧皮卡丘头（34×30），右侧闪电（12×16）+ 精灵球（14×14）+ 小闪电；按键切换成 `PIKA` / `WPM 115` / `L 88%` + `COMBO` | 萌系，敲键有反馈 |
-| 5 | `GUNDAM` | `L 78%` + 竖向电量条 / `LYR 1` / 右侧 `R 95%` + `SYS` | 中间高达头（24×24，V 天线 + 眼缝 + 嘴格栅），右侧准星（13×13）；按键切换成 `BEAM FIRE` / `WPM 142` / `FIRE FIRE` + 两个准星 | 机甲 HUD |
-| 6 | `GAMEBOY` | `L 80%` + 电池图标 / `LVL 0` / `BASE`，右侧 `R 98%` + `A B` + 信号条 | 十字键（15×15）+ 三颗心 + 底部砖块 + 掌机（20×28）；按键切换成 `+1 COIN` / `WPM 125` / `+100 XP` + 经验条 | 复古掌机 |
+| 4 | `PIKACHU` | `L 88%` + 电池图标 / `LAYER 0` / `R 92%` + 电池图标（x=37 起） | 左侧皮卡丘头（32×27，x=0）；右侧 44×32 区（x=89..127）为实时字母区：最近 6 个按键字母用 5×7 字体 ×2 放大（10×14 字形、12px 步进），每行 3 个、共 2 行（y=1 / y=17），满了上滚；常亮 2×14 光标；纯静态，按键不切屏 | 萌系，带实时字母 |
+| 5 | `GAMEBOY` | `L 80%` + 电池图标 / `LVL 0` / `BASE`，右侧 `R 98%` + `A B` + 信号条 | 十字键（15×15）+ 三颗心 + 底部砖块 + 掌机（20×28）；按键切换成 `+1 COIN` / `WPM 125` / `+100 XP` + 经验条 | 复古掌机 |
 
 ## 切换
 
@@ -30,8 +29,11 @@ LCtrl _ LShift Space User10 User9 LT(2,Space) RAlt _ Delete
 - Vial 的 **User** 面板现在含 `Theme Next` / `Theme Prev`（`customKeycodes` 第 9、10 项 =
   `QK_KB_9` / `QK_KB_10`），可直接拖到任意键。**Vial 的 Matrix Tester 在 dongle 上必然是空的**：
   dongle 是 `rows=0 cols=0` 的纯接收端，没有矩阵可上报；测键请看电脑是否出字。
-- 切换时整屏显示 1.2 s 横幅：`THEME` / `BONGO|FOCUS|MODERN|PIKACHU|GUNDAM|GAMEBOY`。
-- 主题只存 RAM，断电复位回 `BONGO`（不写 flash）。
+- 切换时整屏显示 1.2 s 横幅：`THEME` / `BONGO|FOCUS|MODERN|PIKACHU|GAMEBOY`。
+- 主题掉电保存：切换当帧调用 `rmk::storage::store_user_data(THEME_SLOT, &[theme_idx])`
+  （槽位 0，1 字节，和键位共用同一张 flash 存储表，`keyboard.toml` 已 `[storage] enabled = true`），
+  开机第一帧用 `rmk::storage::read_user_data(THEME_SLOT)` 读回并校验序号后直接显示；
+  读回带 200 ms 超时（存储任务未就绪时回退默认 `BONGO`，不卡屏）。用户手动切换优先于读回值。
 
 为什么用 `User9` / `User10`：dongle 版 RMK 占用 `User0..=User8`（BLE 通道、清配对、
 USB↔BLE、清 peer 等）。未注册 handler 的 `User` id 是静默 no-op，也不发 HID 到电脑，

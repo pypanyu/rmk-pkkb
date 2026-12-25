@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Rewrite the PIKACHU / GUNDAM sprite tables inside src/bongocat.rs.
+"""Rewrite the PIKA sprite table (PIKACHU theme head) inside src/bongocat.rs.
 
 `src/bongocat.rs` is a ~48 KB generated display module, too large to push
-through the GitHub contents API from a script. The two head sprites are the
+through the GitHub contents API from a script. The Pikachu head sprite is the
 only part of it that changes when the artwork is redrawn, so the artwork lives
 here as plain ASCII and this script patches it in place:
 
@@ -50,40 +50,7 @@ PIKA = """
 ...........#########............
 """
 
-# 24x29 RX-78-2 head: V-fin blades, helmet, slanted eye sockets, breather.
-GUNDAM = """
-...#.................#..
-..###...............###.
-.####...............####
-######.............#####
-.######...........######
-..######.........######.
-...######.......######..
-....#####.......#####...
-....#################...
-.....###############....
-.....###############....
-.....###############....
-....#################...
-....#################...
-....#################...
-....###....###....###...
-....##.#..#####..#.##...
-..####....#####....####.
-..##########.##########.
-..##########.##########.
-..##########.##########.
-..##########.##########.
-..##########.##########.
-..##########.##########.
-..#####################.
-....#####.......#####...
-....#####..###..#####...
-.....####.......####....
-.....###############....
-"""
-
-SPRITES = (("PIKA", PIKA), ("GUNDAM", GUNDAM))
+SPRITES = (("PIKA", PIKA),)
 
 
 def rows(art: str) -> list[str]:

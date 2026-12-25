@@ -5,7 +5,7 @@
 //! framebuffer and blits it into RMK's `DrawTarget`, so no other scene widget
 //! can overwrite a cell.
 //!
-//! Six themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
+//! Five themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
 //!
 //! ```text
 //!  BONGO                     FOCUS
@@ -18,10 +18,10 @@
 //!  --------------------------------------
 //!  QWERTY_                                <- 5x7 at 2x
 //!
-//!  PIKACHU                   GUNDAM                   GAMEBOY
-//!  L 88% [==]  .*  (o)       L 78% [##]     R 95%      +-+   L 80% [==]  (A)(B)
-//!  LAYER 0  *        *       LYR 1   \m/    (+)        <^>   LVL 0   |GB|  ||
-//!  R 92% [==]  .*            SYS: BASE                 v v   BASE    (A)(B)
+//!  PIKACHU                   GAMEBOY
+//!  L 88% [==]  KE            +-+   L 80% [==]  (A)(B)
+//!  LAYER 0     Y|            <^>   LVL 0   |GB|  ||
+//!  R 92% [==]                v v   BASE    (A)(B)
 //! ```
 //!
 //! * `BONGO`   - three text lines + the bongo-cat animation (from the photos).
@@ -30,10 +30,9 @@
 //! * `MODERN`  - battery icons, a centred `LAYER` capsule, a separator line and
 //!   a double-height typed character echo with state machine (link / low
 //!   battery / idle cat / typing).
-//! * `PIKACHU` - lightning + pokeball pixel art; press a key and the middle
-//!   column reports `PIKA` / `WPM` / `COMBO`.
-//! * `GUNDAM`  - RX-78-2 style head with a targeting reticle; press a key and it
-//!   fires (`BEAM FIRE` / `WPM` / `FIRE FIRE`).
+//! * `PIKACHU` - static: Pikachu head on the left, `L` / `LAYER` / `R` column
+//!   in the middle, and a live typed-letter echo (5x7 at 2x, 3 chars per row,
+//!   2 rows) filling the right-hand area.
 //! * `GAMEBOY` - D-pad, hearts and a handheld console; press a key and it turns
 //!   into a score screen (`+1 COIN` / `WPM` / `+100 XP`).
 //!
@@ -47,8 +46,10 @@
 //! Theme switching: `poll_events` also watches `ActionEvent` for
 //! [`USER_THEME_NEXT`] / [`USER_THEME_PREV`], i.e. the `User9` / `User10`
 //! keycodes configured in `keyboard.toml`. A switch shows a banner for
-//! [`THEME_HINT_MS`] and then the new theme. The choice lives in RAM, so a
-//! power cycle starts again at `BONGO`.
+//! [`THEME_HINT_MS`] and then the new theme. The choice is written to RMK's
+//! flash storage (the board-defined user-data slot [`THEME_SLOT`]) on every
+//! switch and read back on the first frame after boot, so unplugging and
+//! replugging the dongle comes back on the last theme used.
 //!
 //! Tuning knobs (all `const` at the top of this file):
 //!   * [`ANIM_TIME_SCALE`] - how fast the cat plays its frames.
@@ -124,6 +125,20 @@ const PUNCH_WPM: u16 = 80;
 const USER_THEME_NEXT: u8 = 9;
 const USER_THEME_PREV: u8 = 10;
 
+/// RMK flash user-data slot holding the last selected theme index (one byte).
+///
+/// These slots are board-defined (`rmk::storage::store_user_data` /
+/// `read_user_data`); RMK only keeps them in the same keymap storage map and
+/// never interprets their content. `[storage] enabled = true` in
+/// `keyboard.toml` is what makes the storage task (and the flash write) exist.
+const THEME_SLOT: u8 = 0;
+
+/// How long (ms) the first frame waits for the storage task to answer the
+/// persisted-theme read before giving up and keeping the default theme. The
+/// answer normally lands in the same executor tick; this only guards against
+/// the storage task never running, so the UI never hangs on boot.
+const THEME_READ_TIMEOUT_MS: u64 = 200;
+
 /// `MODERN` theme tuning (the dashboard layout: battery icons + layer capsule
 /// on top, one huge line of input underneath).
 ///
@@ -159,23 +174,19 @@ enum Theme {
     /// line of typed input (also drives the low-battery / connecting / idle
     /// cat states).
     Modern,
-    /// Pikachu head + bolts + pokeball. Holding a key swaps the middle column
-    /// for `PIKA` / `WPM` / `COMBO`.
+    /// Static Pikachu head + `L` / `LAYER` / `R` column + a live 2x echo of
+    /// the last six typed characters on the right.
     Pikachu,
-    /// RX-78-2 style HUD: V-fin head, reticle and two battery columns.
-    /// Holding a key fires `BEAM FIRE`.
-    Gundam,
     /// Game Boy handheld: D-pad, hearts, console sprite, A/B buttons.
     /// Holding a key scores `+1 COIN` / `+100 XP`.
     Gameboy,
 }
 
-const THEMES: [Theme; 6] = [
+const THEMES: [Theme; 5] = [
     Theme::Bongo,
     Theme::Focus,
     Theme::Modern,
     Theme::Pikachu,
-    Theme::Gundam,
     Theme::Gameboy,
 ];
 
@@ -187,7 +198,6 @@ impl Theme {
             Theme::Focus => "FOCUS",
             Theme::Modern => "MODERN",
             Theme::Pikachu => "PIKACHU",
-            Theme::Gundam => "GUNDAM",
             Theme::Gameboy => "GAMEBOY",
         }
     }
@@ -355,7 +365,7 @@ const HEART: [&str; 6] = [
     "...#...",
 ];
 
-/// 34x30 Pikachu head for the `PIKACHU` theme ('#' = lit pixel).
+/// 32x27 Pikachu head traced from the reference art ('#' = lit pixel).
 const PIKA: [&str; 27] = [
     "###..........................###",
     "#.###......................###.#",
@@ -384,39 +394,6 @@ const PIKA: [&str; 27] = [
     "........################........",
     ".........##############.........",
     "...........#########............",
-];
-
-/// 24x24 RX-78-2 style head: V-fin, square helmet, eye slits, mouth grille.
-const GUNDAM: [&str; 29] = [
-    "...#.................#..",
-    "..###...............###.",
-    ".####...............####",
-    "######.............#####",
-    ".######...........######",
-    "..######.........######.",
-    "...######.......######..",
-    "....#####.......#####...",
-    "....#################...",
-    ".....###############....",
-    ".....###############....",
-    ".....###############....",
-    "....#################...",
-    "....#################...",
-    "....#################...",
-    "....###....###....###...",
-    "....##.#..#####..#.##...",
-    "..####....#####....####.",
-    "..##########.##########.",
-    "..##########.##########.",
-    "..##########.##########.",
-    "..##########.##########.",
-    "..##########.##########.",
-    "..##########.##########.",
-    "..#####################.",
-    "....#####.......#####...",
-    "....#####..###..#####...",
-    ".....####.......####....",
-    ".....###############....",
 ];
 
 /// 20x28 Game Boy handheld for the `GAMEBOY` theme.
@@ -469,75 +446,6 @@ const DPAD: [&str; 15] = [
     ".....#####.....",
     ".....#####.....",
 ];
-
-/// 12x16 lightning bolt for `PIKACHU`.
-const BOLT: [&str; 16] = [
-    ".......####.",
-    "......####..",
-    "......####..",
-    ".....####...",
-    "....#####...",
-    "....####....",
-    "...########.",
-    "...#######..",
-    "..#######...",
-    ".....###....",
-    ".....##.....",
-    ".....##.....",
-    "....##......",
-    "....#.......",
-    "............",
-    "............",
-];
-
-/// 7x9 small bolt used as a UI accent.
-const BOLT_S: [&str; 9] = [
-    "..####.",
-    ".####..",
-    "####...",
-    "#######",
-    "...###.",
-    "..###..",
-    ".###...",
-    "###....",
-    "##.....",
-];
-
-/// 14x14 pokeball for `PIKACHU`.
-const POKEBALL: [&str; 14] = [
-    "..............",
-    "....######....",
-    "..##########..",
-    "..##########..",
-    ".############.",
-    ".############.",
-    ".############.",
-    "......##......",
-    ".##..#..#..##.",
-    ".##........##.",
-    "..##......##..",
-    "..####..####..",
-    "....######....",
-    "..............",
-];
-
-/// 13x13 targeting reticle for `GUNDAM`.
-const RETICLE: [&str; 13] = [
-    "......#......",
-    "...#######...",
-    "..#...#...#..",
-    ".#....#....#.",
-    ".#.........#.",
-    ".#.........#.",
-    "####..#..####",
-    ".#.........#.",
-    ".#.........#.",
-    ".#....#....#.",
-    "..#...#...#..",
-    "...#######...",
-    "......#......",
-];
-
 
 /// HID usage id -> printable character. Only glyphs that the 5x7 font in
 /// `rmk-dongle-display` actually has are mapped (`A-Z 0-9 space % + - / :`);
@@ -763,6 +671,54 @@ fn big_width(chars: usize) -> i16 {
     (chars as i16) * BIG_CHAR_W - BIG_SCALE
 }
 
+/// `PIKACHU` right-hand typed-letter echo: the newest six characters of the
+/// typed buffer, drawn in the `MODERN` big font (5x7 at 2x), three per row on
+/// two rows, with a steady caret after the newest slot. The panel covers
+/// x = 89..127, y = 1..31 - the area the old bolt / pokeball artwork used.
+/// Older characters scroll off; the theme stays static (no blink, no swap).
+fn draw_typed_panel(canvas: &mut PageCanvas<'_>, typed: &str) {
+    const PANEL_X: i16 = 89;
+    const ROWS_Y: [i16; 2] = [1, 17];
+    const PER_ROW: usize = 3;
+    const TYPED_SLOTS: usize = PER_ROW * 2;
+    const CARET_W: i16 = 2;
+    const GLYPH_H: i16 = 7 * BIG_SCALE;
+
+    let mut slots = [' '; TYPED_SLOTS];
+    let mut count = 0usize;
+    let skip = typed.chars().count().saturating_sub(TYPED_SLOTS);
+    for ch in typed.chars().skip(skip) {
+        if count < TYPED_SLOTS {
+            slots[count] = ch;
+            count += 1;
+        }
+    }
+
+    for (i, ch) in slots[..count].iter().enumerate() {
+        let row = i / PER_ROW;
+        let col = i % PER_ROW;
+        let x = PANEL_X + col as i16 * BIG_CHAR_W;
+        let mut buf = [0u8; 4];
+        draw_big(canvas, x, ROWS_Y[row], ch.encode_utf8(&mut buf));
+    }
+
+    // Caret: at the next free slot, or just right of the last slot on the
+    // bottom row once the panel is full. Steady on purpose - the theme is
+    // static, so nothing on screen animates.
+    let (row, col) = if count < TYPED_SLOTS {
+        (count / PER_ROW, count % PER_ROW)
+    } else {
+        (1, PER_ROW)
+    };
+    let cx = PANEL_X + col as i16 * BIG_CHAR_W;
+    let cy = ROWS_Y[row];
+    for dy in 0..GLYPH_H {
+        for dx in 0..CARET_W {
+            let _ = canvas.draw_pixel(DPoint::new(cx + dx, cy + dy), BinaryColor::On);
+        }
+    }
+}
+
 pub struct BongoCatRenderer {
     fb: [u8; FB_BYTES],
     anim: BongoAnimation,
@@ -784,6 +740,11 @@ pub struct BongoCatRenderer {
     action_sub: Option<ActionSub>,
     /// Index into [`THEMES`].
     theme_idx: usize,
+    /// The persisted theme has not been read back from flash yet. Cleared on
+    /// the first frame (or as soon as the user picks a theme explicitly).
+    theme_restore_pending: bool,
+    /// A theme switch happened since the last flash write.
+    theme_dirty: bool,
     /// While `now < theme_hint_until_ms` the banner replaces the normal UI.
     theme_hint_until_ms: u64,
     /// Last [`TYPED_CAP`] printable characters, for the `MODERN` big line.
@@ -806,6 +767,8 @@ impl Default for BongoCatRenderer {
             char_until_ms: 0,
             action_sub: None,
             theme_idx: 0,
+            theme_restore_pending: true,
+            theme_dirty: false,
             theme_hint_until_ms: 0,
             typed: [0u8; TYPED_CAP],
             typed_len: 0,
@@ -879,6 +842,10 @@ impl BongoCatRenderer {
         let next = (self.theme_idx as isize + delta).rem_euclid(count);
         self.theme_idx = next as usize;
         self.theme_hint_until_ms = now_ms.saturating_add(THEME_HINT_MS);
+        // The user made an explicit choice: it wins over any pending flash
+        // read and is written back to flash on this frame.
+        self.theme_restore_pending = false;
+        self.theme_dirty = true;
     }
 
     /// Advance the cat by the real elapsed time and switch between idle and
@@ -1110,32 +1077,12 @@ impl BongoCatRenderer {
         }
     }
 
-    /// `PIKACHU`: head on the left, batteries + layer in the middle column,
-    /// bolts and a pokeball on the right. While a key is held the middle
-    /// column becomes `PIKA` / `WPM` / `COMBO`.
-    fn draw_pikachu(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, punching: bool) {
+    /// `PIKACHU`: static theme. Pikachu head on the left, battery + layer
+    /// column in the middle, and a live echo of the last typed letters in the
+    /// 44x32 area on the right (see [`draw_typed_panel`]).
+    fn draw_pikachu(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, typed: &str) {
         let left = battery_level(ctx, 0);
         let right = battery_level(ctx, 1);
-
-        if punching {
-            draw_sprite(canvas, 0, 2, &PIKA);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(37, 0), "PIKA", BinaryColor::On);
-            draw_sprite(canvas, 72, 0, &BOLT_S);
-            draw_sprite(canvas, 104, 1, &POKEBALL);
-
-            let mut wpm = Line::new();
-            wpm.push_str("WPM ");
-            wpm.push_decimal(PUNCH_WPM as u8);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(37, 10), wpm.as_str(), BinaryColor::On);
-
-            let mut l = Line::new();
-            l.push_str("L ");
-            push_battery_str(&mut l, left);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(37, 21), l.as_str(), BinaryColor::On);
-            draw_battery_icon(canvas, 69, 22, left);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(84, 21), "COMBO", BinaryColor::On);
-            return;
-        }
 
         draw_sprite(canvas, 0, 1, &PIKA);
 
@@ -1156,53 +1103,7 @@ impl BongoCatRenderer {
         let _ = FONT_5X7.draw(canvas, DPoint::new(37, 21), r.as_str(), BinaryColor::On);
         draw_battery_icon(canvas, 69, 22, right);
 
-        draw_sprite(canvas, 84, 0, &BOLT);
-        draw_sprite(canvas, 100, 2, &POKEBALL);
-        draw_sprite(canvas, 100, 19, &BOLT_S);
-    }
-
-    /// `GUNDAM`: battery columns on both edges, the V-fin head in the middle
-    /// and a reticle on the right. While a key is held the head slides left
-    /// and the right side becomes `BEAM FIRE` / `WPM` / `FIRE FIRE`.
-    fn draw_gundam(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, punching: bool) {
-        let left = battery_level(ctx, 0);
-        let right = battery_level(ctx, 1);
-
-        if punching {
-            draw_sprite(canvas, 12, 2, &GUNDAM);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(40, 0), "BEAM FIRE", BinaryColor::On);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(40, 10), "WPM 142", BinaryColor::On);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(40, 21), "FIRE FIRE", BinaryColor::On);
-            draw_sprite(canvas, 112, 1, &RETICLE);
-            draw_sprite(canvas, 112, 16, &RETICLE);
-            return;
-        }
-
-        let mut l = Line::new();
-        l.push_str("L ");
-        push_battery_str(&mut l, left);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(0, 0), l.as_str(), BinaryColor::On);
-        draw_hbar(canvas, 0, 9, 27, 5, left);
-
-        let mut layer = Line::new();
-        layer.push_str("LYR ");
-        layer.push_decimal(ctx.layer);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(0, 16), layer.as_str(), BinaryColor::On);
-
-        draw_sprite(canvas, 52, 2, &GUNDAM);
-
-        let mut r = Line::new();
-        r.push_str("R ");
-        push_battery_str(&mut r, right);
-        let rw = text_width(r.as_str());
-        let _ = FONT_5X7.draw(canvas, DPoint::new(126 - rw, 0), r.as_str(), BinaryColor::On);
-        draw_sprite(canvas, 112, 8, &RETICLE);
-        let _ = FONT_5X7.draw(
-            canvas,
-            DPoint::new(126 - text_width("SYS"), 23),
-            "SYS",
-            BinaryColor::On,
-        );
+        draw_typed_panel(canvas, typed);
     }
 
     /// `GAMEBOY`: D-pad + hearts + `PLAY` on the left, console in the middle,
@@ -1285,6 +1186,25 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
     ) {
         let now_ms = Instant::now().as_millis();
 
+        // First frame after boot: bring back the theme saved in flash, so
+        // unplugging / replugging the dongle resumes the last theme used.
+        if self.theme_restore_pending {
+            self.theme_restore_pending = false;
+            let saved = embassy_time::with_timeout(
+                embassy_time::Duration::from_millis(THEME_READ_TIMEOUT_MS),
+                rmk::storage::read_user_data(THEME_SLOT),
+            )
+            .await;
+            if let Ok(Some(bytes)) = saved {
+                if let Some(&raw) = bytes.first() {
+                    let idx = raw as usize;
+                    if idx < THEMES.len() {
+                        self.theme_idx = idx;
+                    }
+                }
+            }
+        }
+
         // One key press = one punch window. `key_press_latch` is cleared by
         // RMK after each render, so this fires exactly once per press even if
         // the key was released before the render ran.
@@ -1293,11 +1213,17 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
         }
 
         self.poll_events(now_ms);
+        // Persist a theme switch right away (fire-and-forget flash write), so
+        // a power cut shortly after switching still resumes the new theme.
+        if self.theme_dirty {
+            self.theme_dirty = false;
+            let _ = rmk::storage::store_user_data(THEME_SLOT, &[self.theme_idx as u8]).await;
+        }
         self.update_animation(now_ms);
 
         let theme = THEMES[self.theme_idx.min(THEMES.len() - 1)];
-        // The three sprite themes react to a key press instead of showing the
-        // typed character, so they need the same window the cat uses.
+        // `GAMEBOY` reacts to a key press instead of showing the typed
+        // character, so it needs the same window the cat uses.
         let punching = now_ms < self.punch_until_ms;
         let show_char = now_ms < self.char_until_ms;
         let hint = now_ms < self.theme_hint_until_ms;
@@ -1327,8 +1253,9 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
                         let _ = anim.draw(&mut canvas, cat, &anim_state);
                     }
                     Theme::Focus => Self::draw_focus(&mut canvas, ctx, last_char, show_char),
-                    Theme::Pikachu => Self::draw_pikachu(&mut canvas, ctx, punching),
-                    Theme::Gundam => Self::draw_gundam(&mut canvas, ctx, punching),
+                    Theme::Pikachu => {
+                        Self::draw_pikachu(&mut canvas, ctx, typed_line.as_str())
+                    }
                     Theme::Gameboy => Self::draw_gameboy(&mut canvas, ctx, punching),
                     Theme::Modern => Self::draw_modern(
                         &mut canvas,
