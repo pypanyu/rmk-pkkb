@@ -3,11 +3,11 @@ name: Apply dongle theme v5 source (one-off)
 on:
   push:
     paths:
-      - ".sync/apply.txt"
+      - ".github/workflows/apply-theme-v5.yml"
 
 permissions:
   contents: write
-  actions: write
+  workflows: write
 
 jobs:
   apply:
@@ -43,11 +43,6 @@ jobs:
           fi
           git commit -m "feat(dongle): drop GUNDAM, static PIKACHU with typed-letter panel, persist theme to flash"
           git push
-
-      - name: Build firmware on the new commit (publishes a Release)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run build.yml --ref Toykit-v2
 
       - name: Remove the one-off sync plumbing
         run: |
