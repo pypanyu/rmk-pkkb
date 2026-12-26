@@ -1,0 +1,95 @@
+[package]
+name = "toykit-dongle"
+version = "0.1.0"
+description = "Toykit tri-mode USB dongle receiver firmware (RMK, nRF52840)"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "dongle"
+path = "src/main.rs"
+
+# 重要：dongle 必须是**独立 crate**，不能和键盘的 central/peripheral 共用同一个 rmk feature 集：
+#   * 键盘主手（central）需要 ext_adv + split + async_matrix；
+#   * dongle 只需要 dongle + nrf52840_ble + storage + vial。
+# Cargo 的 feature 是整个 package 统一的：如果 dongle 和 central 同一个 package，
+# dongle 也会被编进 ext_adv，RMK 的扫描会走 scanner.scan_ext()/connect_ext()，
+# 而这里的 SDC 只配置了 support_scan/support_central（不是 support_ext_scan），
+# 结果 dongle 启动扫描失败并无限重试，永远发现不了键盘。
+# 对齐 RMK 官方示例 examples/use_rust/nrf_dongle/dongle 的 feature 组合：
+# dongle 走传统 scan/connect（legacy PDU），键盘主手的 ext_adv 广播用的也是 legacy PDU，两者互通。
+[dependencies]
+rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682c2ece76ce80556", default-features = false, features = [
+    "defmt",
+    "storage",
+    "vial",
+    "dongle",
+    "nrf52840_ble",
+    "adafruit_bl",
+] }
+
+embassy-executor = { version = "0.10", features = [
+    "defmt",
+    "platform-cortex-m",
+    "executor-thread",
+] }
+embassy-nrf = { version = "0.11", features = [
+    "defmt",
+    "nrf52840",
+    "time-driver-rtc1",
+    "unstable-pac",
+    "nfc-pins-as-gpio",
+    "time",
+] }
+embassy-time = { version = "0.5", features = ["tick-hz-32_768", "defmt", "defmt-timestamp-uptime"] }
+nrf-mpsl = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
+    "defmt",
+    "critical-section-impl",
+    "nrf52840",
+] }
+nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
+    "defmt",
+    # 虽然 dongle 只用 central 角色，但 SDC 的预编译库选的是 central+peripheral 全量版：
+    # trouble-host 的通用控制任务会引用 peripheral 侧 HCI 命令，只开 central 会链接缺符号。
+    "peripheral",
+    "central",
+    "nrf52840",
+] }
+
+bt-hci = { version = "0.11", features = ["defmt"] }
+cortex-m = "0.7.7"
+cortex-m-rt = { version = "0.7.5" }
+defmt = "1"
+defmt-rtt = "1"
+panic-probe = { version = "1", features = ["print-defmt"] }
+static_cell = "2"
+
+[profile.dev]
+codegen-units = 1
+debug = true
+opt-level = 1
+overflow-checks = true
+lto = false
+panic = 'unwind'
+
+[profile.release]
+codegen-units = 1
+debug = true
+opt-level = "z"
+overflow-checks = false
+lto = "fat"
+
+# Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
+
+[patch.crates-io]
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-hal-internal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-nrf                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
