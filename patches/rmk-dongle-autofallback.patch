@@ -1,0 +1,298 @@
+diff --git a/rmk/src/ble/ble_server.rs b/rmk/src/ble/ble_server.rs
+index b8ac166d..4f40878b 100644
+--- a/rmk/src/ble/ble_server.rs
++++ b/rmk/src/ble/ble_server.rs
+@@ -124,7 +124,7 @@ impl Server<'_> {
+             let mut name =
+                 heapless::String::try_from(self.profile_name.product_name).expect("product name is too long for BLE");
+             if (slot as usize) < crate::NUM_BLE_PROFILES {
+-                write!(name, "_{}", slot + 1).expect("product name including BLE profile suffix exceeds 16 bytes");
++                write!(name, " {}", slot + 1).expect("product name including BLE profile suffix exceeds 16 bytes");
+             }
+             name
+         })
+diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
+index e0557a19..69c3a318 100644
+--- a/rmk/src/ble/mod.rs
++++ b/rmk/src/ble/mod.rs
+@@ -364,11 +364,24 @@ async fn run_ble_keyboard<
+         const FAST_ADV: Duration = Duration::from_secs(30);
+         // Start of the current advertising period; `None` while asleep until input.
+         let mut adv_start = Some(Instant::now());
++        // Last selected host profile (never the dongle slot); used to fall back when
++        // the dongle link goes away so the keyboard keeps working as a BLE keyboard.
++        let mut last_host_profile: u8 = {
++            let current = crate::state::current_profile();
++            if current < crate::NUM_BLE_PROFILES as u8 { current } else { 0 }
++        };
++        // How long the keyboard waits for its dongle before returning to the host profile.
++        #[cfg(feature = "dongle")]
++        const DONGLE_FALLBACK_TIMEOUT: Duration = Duration::from_secs(30);
+         // Let USB detection run before the first advertisement.
+         Timer::after_millis(10).await;
+ 
+         loop {
+             let profile_id = crate::state::current_profile();
++            #[cfg(feature = "dongle")]
++            if profile_id != DONGLE_PROFILE {
++                last_host_profile = profile_id.min(crate::NUM_BLE_PROFILES.saturating_sub(1) as u8);
++            }
+             let name = server.profile_name(profile_id);
+             let local_address = cfg!(feature = "ext_adv")
+                 .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(address, profile_id)));
+@@ -403,8 +416,11 @@ async fn run_ble_keyboard<
+                     },
+                 };
+                 // Fast advertising stops early, so it restarts at the slow interval.
++                // A dongle that isn't found within the fallback window hands back to the host profile.
+                 let stop = match adv {
+                     Adv::Host { fast: true, .. } => fast_until,
++                    #[cfg(feature = "dongle")]
++                    _ if profile_id == DONGLE_PROFILE => start + DONGLE_FALLBACK_TIMEOUT,
+                     _ => start + ADV_PERIOD,
+                 };
+                 set_stack_bond(stack, bond.as_ref().map(|bond| bond.info.clone()));
+@@ -428,6 +444,18 @@ async fn run_ble_keyboard<
+             .await
+             {
+                 Either3::First(Ok(gatt_conn)) => gatt_conn,
++                // No dongle answered within the fallback window: return to the previous host profile
++                // instead of staying stuck in the dongle slot.
++                #[cfg(feature = "dongle")]
++                Either3::First(Err(BleHostError::BleHost(Error::Timeout))) if profile_id == DONGLE_PROFILE => {
++                    info!("No dongle connected, falling back to BLE host profile {}", last_host_profile);
++                    profile_manager.set_pairing(None);
++                    set_ble_state(profile_id, BleState::Inactive);
++                    report_activity();
++                    adv_start = Some(Instant::now());
++                    profile_manager.switch_profile(last_host_profile);
++                    continue;
++                }
+                 // Only fast advertising ended; the advertising period continues.
+                 Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
+                     if adv_start.is_some_and(|start| Instant::now() < start + ADV_PERIOD) =>
+@@ -507,6 +535,16 @@ async fn run_ble_keyboard<
+                         adv_start = Some(Instant::now());
+                     }
+                     set_ble_state(ended, BleState::Inactive);
++                    // The dongle link dropped (dongle unplugged / powered off): automatically return to the
++                    // previous BLE host profile so the keyboard works in its normal dual mode again.
++                    // Skip while a 5s hold on SwitchToDongle is pairing a new dongle.
++                    #[cfg(feature = "dongle")]
++                    if ended == DONGLE_PROFILE && profile_id == DONGLE_PROFILE && !profile_manager.is_pairing(DONGLE_PROFILE) {
++                        info!("Dongle link lost, falling back to BLE host profile {}", last_host_profile);
++                        report_activity();
++                        adv_start = Some(Instant::now());
++                        profile_manager.switch_profile(last_host_profile);
++                    }
+                     continue;
+                 }
+             };
+@@ -703,6 +741,37 @@ async fn serve_keyboard_connection<
+         }
+     };
+ 
++    // Host links use the gentle Apple-friendly 15ms/7.5ms schedule with high peripheral
++    // latency. That is terrible for a dongle link (typing latency up to several hundred ms),
++    // so the dongle profile gets a dedicated low-latency schedule: 7.5ms interval, latency 0.
++    let conn_params_task = async {
++        #[cfg(feature = "dongle")]
++        if dongle_link {
++            // Give the freshly established link a moment, then insist on low latency.
++            Timer::after_millis(500).await;
++            loop {
++                if update_conn_params(
++                    stack,
++                    conn.raw(),
++                    &RequestedConnParams {
++                        min_connection_interval: Duration::from_micros(7500),
++                        max_connection_interval: Duration::from_micros(7500),
++                        max_latency: 0,
++                        supervision_timeout: Duration::from_secs(4),
++                        ..Default::default()
++                    },
++                )
++                .await
++                {
++                    break;
++                }
++                Timer::after_millis(1000).await;
++            }
++            core::future::pending::<()>().await;
++        }
++        set_conn_params(stack, conn).await;
++    };
++
+     select(
+         gatt_events_task(
+             server,
+@@ -714,7 +783,7 @@ async fn serve_keyboard_connection<
+         ),
+         join5(
+             host_sessions,
+-            set_conn_params(stack, conn),
++            conn_params_task,
+             join(phy_task, battery_task),
+             writer_task,
+             dongle_events,
+diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
+index 00c6146e..de58b121 100644
+--- a/rmk/src/ble_stack/profile.rs
++++ b/rmk/src/ble_stack/profile.rs
+@@ -85,6 +85,10 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
+         for profile in 0..PROFILES as u8 {
+             set_ble_bonded(profile, manager.bond_info(profile).is_some());
+         }
++        // The dongle slot is a runtime-only selection: after a reboot start on a normal host
++        // profile instead of sitting in the dongle slot with no dongle around.
++        #[cfg(feature = "dongle")]
++        let selected = if selected == crate::channel::DONGLE_PROFILE { 0 } else { selected };
+         select_ble_profile(selected);
+         manager
+     }
+diff --git a/rmk/src/dongle/mod.rs b/rmk/src/dongle/mod.rs
+index ce10c61f..cc0d0c2e 100644
+--- a/rmk/src/dongle/mod.rs
++++ b/rmk/src/dongle/mod.rs
+@@ -387,7 +387,16 @@ where
+     }
+ 
+     async fn accept_conn_params(&self, req: ConnectionParamsRequest) {
+-        if let Err(e) = req.accept(None, self.stack).await {
++        // Never let the keyboard's host-friendly (15ms / 7.5ms + high latency) schedule
++        // take over the dongle link: force a low-latency 7.5ms interval with latency 0.
++        let fast = RequestedConnParams {
++            min_connection_interval: Duration::from_micros(7500),
++            max_connection_interval: Duration::from_micros(7500),
++            max_latency: 0,
++            supervision_timeout: Duration::from_secs(4),
++            ..Default::default()
++        };
++        if let Err(e) = req.accept(Some(&fast), self.stack).await {
+             debug!("[dongle] conn param accept error: {:?}", e);
+         }
+     }
+diff --git a/rmk/src/keymap/storage.rs b/rmk/src/keymap/storage.rs
+index 42a3c3b6..58ae6699 100644
+--- a/rmk/src/keymap/storage.rs
++++ b/rmk/src/keymap/storage.rs
+@@ -18,28 +18,31 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
+         storage: &'a mut Storage<F>,
+         behavior: &'a mut BehaviorConfig,
+     ) -> impl core::future::Future<Output = Result<(), ()>> + 'a {
+-        storage.for_each_item(move |key, value| match (key, value) {
++        async move {
++        let result = {
++            let this = &mut *self;
++            storage.for_each_item(move |key, value| match (key, value) {
+             (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)) => {
+                 let layer = layer as usize;
+                 let row = row as usize;
+                 let col = col as usize;
+                 if layer < NUM_LAYER && row < ROW && col < COL {
+-                    self.keymap[layer][row][col] = action;
++                    this.keymap[layer][row][col] = action;
+                 }
+             }
+             (StorageKey::Encoder { layer, idx }, StorageValue::EncoderAction(action)) => {
+                 let idx = idx as usize;
+                 let layer = layer as usize;
+                 if layer < NUM_LAYER && idx < NUM_ENCODER {
+-                    self.encoder_map[layer][idx] = action;
++                    this.encoder_map[layer][idx] = action;
+                 }
+             }
+             (StorageKey::DefaultLayer, StorageValue::DefaultLayer(layer)) => behavior.default_layer = layer,
+-            (StorageKey::LayoutOption, StorageValue::LayoutOption(option)) => self.layout_option = option,
++            (StorageKey::LayoutOption, StorageValue::LayoutOption(option)) => this.layout_option = option,
+             (StorageKey::MacroChunk(idx), StorageValue::MacroChunk(bytes)) => {
+-                if let Some(chunk) = self.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize) {
++                if let Some(chunk) = this.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize) {
+                     *chunk = bytes;
+-                    self.macros_stored = true;
++                    this.macros_stored = true;
+                 }
+             }
+             (StorageKey::BehaviorConfig, StorageValue::BehaviorConfig(c)) => {
+@@ -69,15 +72,33 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
+                 let idx = idx as usize;
+                 if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
+                     saved.update(slot);
+-                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+-                    if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
++                    let mut pool = KeyGroupPool::new(&mut this.key_group_pool);
++                    if !pool.update(&mut this.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
+                         warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+                     }
+-                    self.auto_mouse_stored[idx] = true;
++                    this.auto_mouse_stored[idx] = true;
+                 }
+             }
+             _ => {}
+-        })
++            })
++        }
++        .await;
++        // Toykit tri-mode: keep the physical dongle-switch key usable even when an older
++        // Vial/stored keymap from flash still has RAlt at (3,7) and User11 on a position
++        // hidden by the default HHKB2U layout. The dongle slot is always User(N + 5).
++        #[cfg(feature = "dongle")]
++        {
++            if let Some(layer0) = self.keymap.get_mut(0)
++                && let Some(row) = layer0.get_mut(3)
++                && let Some(key) = row.get_mut(7)
++            {
++                *key = crate::types::action::KeyAction::Single(crate::types::action::Action::User(
++                    crate::NUM_BLE_PROFILES as u8 + 5,
++                ));
++            }
++        }
++        result
++        }
+     }
+ 
+     /// Overwrite every item the layout owns with the compiled-in defaults, so a value a host
+
+diff --git a/rmk-config/src/resolved/build_constants.rs b/rmk-config/src/resolved/build_constants.rs
+--- a/rmk-config/src/resolved/build_constants.rs
++++ b/rmk-config/src/resolved/build_constants.rs
+@@ -146,7 +146,14 @@
+         let ble = self.ble.clone().unwrap_or_default();
+         let ble_profile_name_suffix = ble.profile_name_suffix;
+         let num_host_links = if active_features.contains(&"_ble") {
+-            if ble_profile_name_suffix && !active_features.contains(&"_ext_adv") {
++            // Toykit tri-mode: the USB dongle receiver crate compiles against the same
++            // keyboard.toml (shared compile-time constants) but deliberately does NOT enable
++            // ext_adv (it only scans with legacy PDUs). The suffixed advertising names are
++            // produced by the keyboard central (left half), which does enable ext_adv.
++            if ble_profile_name_suffix
++                && !active_features.contains(&"_ext_adv")
++                && !active_features.contains(&"dongle")
++            {
+                 return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
+             }
+             let links = ble.max_connections.unwrap_or(1);
+
+diff --git a/rmk/src/ble/dongle_event.rs b/rmk/src/ble/dongle_event.rs
+--- a/rmk/src/ble/dongle_event.rs
++++ b/rmk/src/ble/dongle_event.rs
+@@ -31,6 +31,19 @@
+     let mut peripheral_battery = PeripheralBatteryEvent::subscriber();
+ 
+     let queue_events = async {
++        // Toykit tri-mode: `BatteryStatusEvent` / `PeripheralBatteryEvent` are only published when the
++        // level *changes*, so a freshly connected dongle would show `--` until the next change.
++        // Push the cached battery snapshot once when the dongle link comes up.
++        let _ = queue.try_send(DongleEvent::Battery(BatteryStatusEvent::from(
++            crate::input_device::battery::current_battery_status(),
++        )));
++        #[cfg(feature = "split")]
++        if let Some(status) = crate::state::current_peripheral_battery_status(0) {
++            let _ = queue.try_send(DongleEvent::PeripheralBattery(PeripheralBatteryEvent {
++                id: 0,
++                state: BatteryStatusEvent(status),
++            }));
++        }
+         loop {
+             let next_peripheral_battery = async {
+                 #[cfg(feature = "split")]

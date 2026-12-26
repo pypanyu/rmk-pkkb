@@ -1,0 +1,128 @@
+[package]
+name = "toykit-dongle"
+version = "0.1.0"
+description = "Toykit v2 tri-mode USB dongle receiver firmware (RMK, nRF52840) + OLED theme renderer"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "dongle"
+path = "src/main.rs"
+
+# 重要：dongle 必须是**独立 crate**，不能和键盘的 central/peripheral 共用同一个 rmk feature 集：
+#   * 键盘主手（central，仓库根 package）需要 ext_adv + split + async_matrix + dongle；
+#   * dongle 接收器只需要 dongle + nrf52840_ble + storage + vial（+ 这里的显示相关 feature）。
+# Cargo 的 feature 是整个 package 统一的：如果 dongle 和 central 同一个 package，
+# dongle 也会被编进 ext_adv，RMK 的扫描会走 scanner.scan_ext()/connect_ext()，
+# 而这里的 SDC 只配置了 support_scan/support_central（不是 support_ext_scan），
+# 结果 dongle 启动扫描失败并无限重试，永远发现不了键盘。
+#
+# 两个刻意的额外 feature（和上游 tri-mode 分支的 dongle crate 不同，因为这里要驱动 OLED）：
+#   * display + ssd1306 : dongle 板上的 0.91 寸 128x32 SSD1306 OLED + custom renderer。
+#   * split             : 让 RMK 把右半区的电量经 DongleEvent::PeripheralBattery 转发过来并发布
+#                         PeripheralBatteryEvent / 暴露 RenderContext::peripheral_batteries，
+#                         OLED 才能显示右半区电量（左半区电量走 DongleEvent::Battery -> ctx.battery）。
+#                         注意：DongleEvent 是按 variant 顺序 postcard 编码的，键盘主手与 dongle
+#                         两侧的 `split` cfg 必须一致，否则 variant 下标错位。
+[dependencies]
+rmk = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d3644daa0f774c9d", default-features = false, features = [
+    "defmt",
+    "storage",
+    "vial",
+    "dongle",
+    "split",
+    "nrf52840_ble",
+    "adafruit_bl",
+    "display",
+    "ssd1306",
+] }
+
+# 自定义 OLED 渲染器依赖（embedded-graphics 图元 + heapless 字符串 / ActionEvent 订阅者类型）。
+embedded-graphics = "0.8"
+heapless = "0.9"
+embassy-sync = "0.8"
+
+# Display rendering engine: ports the standalone dongle display stack from
+# hitsmaxft/rmk-dongle-display (bongo-cat animation widget).
+dongle-display = {
+    package = "rmk-dongle-display",
+    git = "https://github.com/hitsmaxft/rmk-dongle-display",
+    rev = "687cf0e026b74a1add66206c33d4a340d7ad10fb",
+    default-features = false,
+    features = ["bongo-cat"],
+}
+
+embassy-executor = { version = "0.10", features = [
+    "defmt",
+    "platform-cortex-m",
+    "executor-thread",
+] }
+embassy-nrf = { version = "0.11", features = [
+    "defmt",
+    "nrf52840",
+    "time-driver-rtc1",
+    "unstable-pac",
+    "nfc-pins-as-gpio",
+    "time",
+] }
+embassy-time = { version = "0.5", features = ["tick-hz-32_768", "defmt", "defmt-timestamp-uptime"] }
+nrf-mpsl = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
+    "defmt",
+    "critical-section-impl",
+    "nrf52840",
+] }
+nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
+    "defmt",
+    # 虽然 dongle 只用 central 角色，但 SDC 的预编译库选的是 central+peripheral 全量版：
+    # trouble-host 的通用控制任务会引用 peripheral 侧 HCI 命令，只开 central 会链接缺符号。
+    "peripheral",
+    "central",
+    "nrf52840",
+] }
+
+bt-hci = { version = "0.11", features = ["defmt"] }
+cortex-m = "0.7.7"
+cortex-m-rt = { version = "0.7.5" }
+defmt = "1"
+defmt-rtt = "1"
+panic-probe = { version = "1", features = ["print-defmt"] }
+static_cell = "2"
+
+# 与 RMK 的 rmk-types / rmk 内部 cfg 名称对齐的镜像 feature：
+# `src/bongocat.rs` 里的 `#[cfg(feature = "_ble")]` / `#[cfg(feature = "split")]` /
+# `#[cfg(feature = "dongle")]` 指的就是这几个（rmk 依赖始终开着对应 feature）。
+[features]
+default = ["_ble", "split", "dongle"]
+_ble = []
+split = []
+dongle = []
+
+[profile.dev]
+codegen-units = 1
+debug = true
+opt-level = 1
+overflow-checks = true
+lto = false
+panic = 'unwind'
+
+[profile.release]
+codegen-units = 1
+debug = true
+opt-level = "z"
+overflow-checks = false
+lto = "fat"
+
+# Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
+
+[patch.crates-io]
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-hal-internal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-nrf                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }

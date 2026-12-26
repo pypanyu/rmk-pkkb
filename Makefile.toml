@@ -44,11 +44,14 @@ args = [
 ]
 dependencies = ["install-llvm-tools", "flip-link"]
 
-[tasks.objcopy-peripheral2]
+# dongle 是独立 crate（dongle/）：不带 ext_adv，才能用 legacy scan 发现键盘；
+# 在 ./dongle 目录里编译，产物统一输出到仓库根目录（rmk-dongle.hex / rmk-dongle.uf2）。
+[tasks.objcopy-dongle]
 install_crate = { crate_name = "cargo-binutils", binary = "cargo", test_arg = [
     "objcopy",
     "--help",
 ] }
+cwd = "./dongle"
 command = "cargo"
 args = [
     "objcopy",
@@ -56,64 +59,31 @@ args = [
     "--target",
     "thumbv7em-none-eabihf",
     "--bin",
-    "peripheral2",
+    "dongle",
     "--",
     "-O",
     "ihex",
-    "rmk-peripheral2.hex",
+    "../rmk-dongle.hex",
 ]
 dependencies = ["install-llvm-tools", "flip-link"]
 
-[tasks.uf2-central]
+[tasks.uf2-dongle]
 install_crate = { crate_name = "cargo-hex-to-uf2", binary = "cargo", test_arg = [
     "hex-to-uf2",
     "--help",
 ] }
+cwd = "./dongle"
 command = "cargo"
 args = [
     "hex-to-uf2",
     "--input-path",
-    "rmk-central.hex",
+    "../rmk-dongle.hex",
     "--output-path",
-    "rmk-central.uf2",
+    "../rmk-dongle.uf2",
     "--family",
     "nrf52840",
 ]
-dependencies = ["objcopy-central"]
-
-[tasks.uf2-peripheral]
-install_crate = { crate_name = "cargo-hex-to-uf2", binary = "cargo", test_arg = [
-    "hex-to-uf2",
-    "--help",
-] }
-command = "cargo"
-args = [
-    "hex-to-uf2",
-    "--input-path",
-    "rmk-peripheral.hex",
-    "--output-path",
-    "rmk-peripheral.uf2",
-    "--family",
-    "nrf52840",
-]
-dependencies = ["objcopy-peripheral"]
-
-[tasks.uf2-peripheral2]
-install_crate = { crate_name = "cargo-hex-to-uf2", binary = "cargo", test_arg = [
-    "hex-to-uf2",
-    "--help",
-] }
-command = "cargo"
-args = [
-    "hex-to-uf2",
-    "--input-path",
-    "rmk-peripheral2.hex",
-    "--output-path",
-    "rmk-peripheral2.uf2",
-    "--family",
-    "nrf52840",
-]
-dependencies = ["objcopy-peripheral2"]
+dependencies = ["objcopy-dongle"]
 
 [tasks.uf2]
-dependencies = ["uf2-central", "uf2-peripheral", "uf2-peripheral2"]
+dependencies = ["uf2-central", "uf2-peripheral", "uf2-dongle"]

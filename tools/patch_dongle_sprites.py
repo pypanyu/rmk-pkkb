@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Rewrite the PIKA sprite table (PIKACHU theme head) inside src/bongocat.rs.
+"""Rewrite the PIKA sprite table (PIKACHU theme head) inside dongle/src/bongocat.rs.
 
-`src/bongocat.rs` is a ~48 KB generated display module, too large to push
+`dongle/src/bongocat.rs` is a ~48 KB generated display module, too large to push
 through the GitHub contents API from a script. The Pikachu head sprite is the
 only part of it that changes when the artwork is redrawn, so the artwork lives
 here as plain ASCII and this script patches it in place:
 
-    python3 tools/patch_dongle_sprites.py     # edit src/bongocat.rs in place
+    python3 tools/patch_dongle_sprites.py     # edit dongle/src/bongocat.rs in place
 
 CI runs it right after checkout, so a build always compiles the artwork in this
 file even when the rest of the module is older. The output is stable and the
@@ -64,7 +64,7 @@ def table(name: str, art: str) -> str:
 
 def main() -> int:
     root = pathlib.Path(__file__).resolve().parent.parent
-    path = root / "src" / "bongocat.rs"
+    path = root / "dongle" / "src" / "bongocat.rs"
     source = path.read_text(encoding="utf-8")
     original = source
 

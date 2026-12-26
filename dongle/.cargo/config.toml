@@ -1,0 +1,15 @@
+[target.'cfg(all(target_arch = "arm", target_os = "none"))']
+runner = "probe-rs run --chip nRF52840_xxAA"
+
+# Use flip-link overflow check: https://github.com/knurling-rs/flip-link
+linker = "flip-link"
+
+[build]
+target = "thumbv7em-none-eabihf"     # Cortex-M4F (nRF52840)
+
+[env]
+DEFMT_LOG = "debug"
+# keyboard.toml / vial.json 只在仓库根目录维护一份；这里指到仓库根的 keyboard.toml。
+# （rmk / rmk-types 的 build script 读它生成 NUM_BLE_PROFILES / NUM_SPLIT_PERIPHERALS / 事件通道容量等常量，
+#   dongle 侧必须和键盘主手侧一致 —— 尤其是 DongleEvent 转发的 split 常量。）
+KEYBOARD_TOML_PATH = { value = "../keyboard.toml", relative = true }

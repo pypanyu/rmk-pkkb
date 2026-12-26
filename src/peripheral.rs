@@ -1,4 +1,4 @@
-//! Left-half firmware: split peripheral 0 (col_offset 0).
+//! Right-half firmware: split peripheral 0 (col_offset 5, Right battery).
 
 #![no_main]
 #![no_std]

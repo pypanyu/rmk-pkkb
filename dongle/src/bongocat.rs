@@ -36,12 +36,23 @@
 //! * `GAMEBOY` - D-pad, hearts and a handheld console; press a key and it turns
 //!   into a score screen (`+1 COIN` / `WPM` / `+100 XP`).
 //!
-//! Line 1 always shows the active BLE channel (`BLE0` / `BLE1` / `BLE2`, `USB`
-//! when BLE is inactive) plus the character of the most recent key press, shown
-//! for [`CHAR_HOLD_MS`]. Line 2 is the left / right half battery as a
-//! percentage (`L:87% R:92%`, `--` until that half has reported), each read
-//! from its own slot of `RenderContext::peripheral_batteries`. Line 3 is the
-//! current keymap layer.
+//! dongle-receiver context (this crate is the `rmk::dongle` USB receiver, NOT a
+//! split central): the OLED is driven by the events the keyboard forwards over
+//! the dongle link, so `RenderContext` is read as follows:
+//!
+//! * Line 1 shows the dongle link state — `2.4G` while the keyboard is linked
+//!   (`DongleState::Connected`), `PAIR` during the pairing window, `WAIT` while
+//!   searching — plus the character of the most recent key press, shown for
+//!   [`CHAR_HOLD_MS`].
+//! * Line 2 is the left / right half battery as a percentage (`L:87% R:92%`,
+//!   `--` until that half has reported): the left (central) half arrives as
+//!   `DongleEvent::Battery` -> `RenderContext::battery`, the right half as
+//!   `DongleEvent::PeripheralBattery` -> `RenderContext::peripheral_batteries[0]`.
+//! * Line 3 is the current keymap layer.
+//!
+//! The dongle never receives `KeyboardEvent` (`ctx.key_press_latch` stays
+//! false), so the punch window / last-key time is driven from the forwarded
+//! `ActionEvent` stream inside `poll_events`.
 //!
 //! Theme switching: `poll_events` also watches `ActionEvent` for
 //! [`USER_THEME_NEXT`] / [`USER_THEME_PREV`], i.e. the `User9` / `User10`
@@ -70,10 +81,11 @@ use rmk::display::{DisplayRenderer, RenderContext};
 use rmk::event::{ActionEvent, PublishableEvent, SubscribableEvent};
 use rmk::types::action::Action;
 use rmk::types::keycode::{HidKeyCode, KeyCode};
-use rmk_types::battery::BatteryStatus;
+use rmk::types::battery::BatteryStatus;
+use rmk::event::DongleState;
 
-/// OLED resolution declared in `keyboard.toml` -> `[split.central.display]`.
-/// The dongle panel is 128x32, so `FB_BYTES` is 512 (4 pages), not 1024.
+/// OLED resolution of the dongle panel (SSD1306 128x32, see `main.rs`).
+/// The panel is 128x32, so `FB_BYTES` is 512 (4 pages), not 1024.
 const SCREEN_W: u16 = 128;
 const SCREEN_H: u16 = 32;
 
@@ -507,9 +519,22 @@ fn push_battery_short(line: &mut Line, level: Option<u8>) {
     }
 }
 
+/// Battery status of one half as seen from the dongle receiver:
+///   * index 0 = left half (keyboard central, forwarded as `DongleEvent::Battery`
+///     and published as `BatteryStatusEvent` -> `ctx.battery`);
+///   * index 1 = right half (peripheral 0, `DongleEvent::PeripheralBattery` ->
+///     `ctx.peripheral_batteries[0]`; the array has `NUM_SPLIT_PERIPHERALS = 1` slots).
+fn half_battery(ctx: &RenderContext, index: usize) -> Option<&BatteryStatus> {
+    if index == 0 {
+        Some(&ctx.battery.0)
+    } else {
+        ctx.peripheral_batteries.first().map(|event| &event.0)
+    }
+}
+
 /// Battery level of one half, `None` when it has not reported yet.
 fn battery_level(ctx: &RenderContext, index: usize) -> Option<u8> {
-    match ctx.peripheral_batteries.get(index).map(|event| &event.0) {
+    match half_battery(ctx, index) {
         Some(BatteryStatus::Available {
             level: Some(level), ..
         }) => Some(*level),
@@ -789,12 +814,16 @@ impl BongoCatRenderer {
         }
         let mut steps: isize = 0;
         let mut new_char: Option<char> = None;
+        let mut pressed = false;
         if let Some(sub) = self.action_sub.as_mut() {
             while let Some(event) = sub.try_next_message_pure() {
                 // User keys act on press only, so one tap does not switch twice.
                 if !event.keyboard_event.pressed {
                     continue;
                 }
+                // The dongle never receives `KeyboardEvent`, so `ctx.key_press_latch`
+                // stays false here. One forwarded press event = one punch window.
+                pressed = true;
                 match event.action {
                     Action::User(USER_THEME_NEXT) => steps += 1,
                     Action::User(USER_THEME_PREV) => steps -= 1,
@@ -807,6 +836,10 @@ impl BongoCatRenderer {
             }
         }
 
+        if pressed {
+            self.punch_until_ms = now_ms.saturating_add(PUNCH_MS);
+            self.last_key_ms = now_ms;
+        }
         if let Some(ch) = new_char {
             self.last_char = Some(ch);
             self.char_until_ms = now_ms.saturating_add(CHAR_HOLD_MS);
@@ -871,24 +904,30 @@ impl BongoCatRenderer {
         let _ = self.anim.tick(self.anim_clock_ms);
     }
 
-    /// Line 1 buffer: `BLE0` / `USB`, optionally plus the held character.
+    /// Short label for the dongle's 2.4G link to the keyboard.
+    ///
+    /// On the dongle receiver there are no host profiles, so `ctx.connection`
+    /// is meaningless here; RMK tracks the BLE link to the keyboard (dongle
+    /// profile) in `ctx.dongle_state` instead.
+    fn link_label(ctx: &RenderContext) -> &'static str {
+        #[cfg(feature = "dongle")]
+        match ctx.dongle_state {
+            DongleState::Connected => "2.4G",
+            DongleState::Pairing => "PAIR",
+            DongleState::Searching => "WAIT",
+        }
+        #[cfg(not(feature = "dongle"))]
+        {
+            let _ = ctx;
+            "USB"
+        }
+    }
+
+    /// Line 1 buffer: `2.4G` / `PAIR` / `WAIT` (dongle link state), optionally
+    /// plus the character of the most recent key press.
     fn channel_line(ctx: &RenderContext, last_char: Option<char>, show_char: bool) -> Line {
         let mut line = Line::new();
-        #[cfg(feature = "_ble")]
-        {
-            let profile = ctx.connection.selected;
-            if matches!(
-                ctx.connection.selected_profile().state,
-                rmk_types::ble::BleState::Inactive
-            ) {
-                line.push_str("USB");
-            } else {
-                line.push_str("BLE");
-                line.push_decimal(profile);
-            }
-        }
-        #[cfg(not(feature = "_ble"))]
-        line.push_str("USB");
+        line.push_str(Self::link_label(ctx));
 
         if show_char && let Some(ch) = last_char {
             line.push_char(' ');
@@ -901,15 +940,9 @@ impl BongoCatRenderer {
     fn battery_line(ctx: &RenderContext) -> Line {
         let mut line = Line::new();
         line.push_str("L:");
-        push_battery(
-            &mut line,
-            ctx.peripheral_batteries.first().map(|event| &event.0),
-        );
+        push_battery(&mut line, half_battery(ctx, 0));
         line.push_str(" R:");
-        push_battery(
-            &mut line,
-            ctx.peripheral_batteries.get(1).map(|event| &event.0),
-        );
+        push_battery(&mut line, half_battery(ctx, 1));
         line
     }
 
@@ -1033,12 +1066,12 @@ impl BongoCatRenderer {
         }
 
         // ---- big line ----
-        #[cfg(feature = "_ble")]
-        let connecting = matches!(
-            ctx.connection.selected_profile().state,
-            rmk_types::ble::BleState::Advertising
-        );
-        #[cfg(not(feature = "_ble"))]
+        // On the dongle receiver "connecting" = the keyboard is not linked yet
+        // (Searching / Pairing); once linked the big line goes back to the idle
+        // cat / typed buffer.
+        #[cfg(feature = "dongle")]
+        let connecting = !matches!(ctx.dongle_state, DongleState::Connected);
+        #[cfg(not(feature = "dongle"))]
         let connecting = false;
 
         let low_power = matches!(left, Some(level) if level <= LOW_BATTERY_PCT)
@@ -1205,13 +1238,9 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
             }
         }
 
-        // One key press = one punch window. `key_press_latch` is cleared by
-        // RMK after each render, so this fires exactly once per press even if
-        // the key was released before the render ran.
-        if ctx.key_press_latch {
-            self.punch_until_ms = now_ms.saturating_add(PUNCH_MS);
-        }
-
+        // Punch window + last-key time come from the forwarded ActionEvents in
+        // `poll_events` (the dongle build never sees `KeyboardEvent`, so
+        // `ctx.key_press_latch` would always be false here).
         self.poll_events(now_ms);
         // Persist a theme switch right away (fire-and-forget flash write), so
         // a power cut shortly after switching still resumes the new theme.

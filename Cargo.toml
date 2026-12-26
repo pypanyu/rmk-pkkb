@@ -1,31 +1,19 @@
 [package]
-name = "toykit-dongle"
+name = "toykit"
 version = "0.1.0"
 authors = ["rmk"]
-description = "Toykit v2 firmware with BLE dongle + bongocat OLED"
+description = "Toykit v2 tri-mode (USB / BLE / dongle) split keyboard firmware — keyboard main (central) + right half (peripheral). The USB dongle receiver + OLED lives in the separate `dongle/` crate."
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
-# Library so the custom renderer can be referenced from keyboard.toml as
-# `toykit_dongle::BongoCatRenderer`.
-[lib]
-name = "toykit_dongle"
-path = "src/lib.rs"
+# 三模架构（对齐分支 `Toykit多配列-dongle`）：
+#   * 这个 package（仓库根）= 键盘本体：central（左半区，键盘主手，split central + dongle 槽位）与
+#     peripheral（右半区，peripheral 0）。
+#   * `dongle/` = 独立 crate：插电脑 USB 的 dongle 接收器（rmk::dongle）+ dongle 板上的 OLED。
+#     必须独立：这个 package 开着 ext_adv/split/async_matrix，而 dongle 接收器只能用 legacy scan
+#     （见 dongle/Cargo.toml 的说明）。
 
 [dependencies]
-# NOTE: the `display` + `ssd1306` features enable the OLED; they require a
-# recent RMK (>= 0.8, or `main`). Pin to a tag/rev that has them if needed.
-#
-# `nrf52840_ble` and `split` are RMK features that *transitively* enable
-# `rmk-types/_ble` and `rmk-types/split` (and therefore expose the
-# `RenderContext::ble_status` / `peripherals_connected` / `peripheral_batteries`
-# fields that `bongocat.rs` reads). We mirror them as named feature stubs on
-# *this* crate so the `#[cfg(feature = "_ble")]` / `#[cfg(feature = "split")]`
-# gates inside `bongocat.rs` actually compile under the same condition that
-# RMK uses to surface those fields — without this, `cargo check` would
-# report "unexpected cfg condition value" warnings and `BleState` would be
-# reported as unused (because the gated `transport_from_ctx` block would
-# always be dead).
 rmk = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d3644daa0f774c9d", default-features = false, features = [
     "defmt",
     "storage",
@@ -35,43 +23,11 @@ rmk = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d
     "split",
     "async_matrix",
     "adafruit_bl",
-    "display",
-    "ssd1306",
+    # 三模：ext_adv 让每个 BLE 主机槽位用独立地址广播（profile_name_suffix = true 必需），
+    # dongle 给键盘主手加一个只属于 USB dongle 的绑定槽位（SwitchToDongle = User(N+5)）。
+    "ext_adv",
+    "dongle",
 ] }
-
-# Direct dep on rmk-types so we can match the `BatteryStatus` / `ChargeState` /
-# `BleState` enums when reading `RenderContext`. Pinned to the same commit as
-# the `rmk` dep so cargo resolves to a single revision; the `_ble` + `split`
-# features mirror what `rmk` enables transitively.
-rmk-types = { git = "https://github.com/pypanyu/rmk", rev = "55b3a66707f1f08eda919d11d3644daa0f774c9d", features = [
-    "_ble",
-    "split",
-] }
-
-# Custom renderer dependencies (embedded-graphics primitives + heapless strings).
-embedded-graphics = "0.8"
-heapless = "0.9"
-# Same rev as `rmk` (see [patch.crates-io] below). Only used to name the
-# `pubsub::Subscriber` type of `ActionEvent` in `src/bongocat.rs`.
-embassy-sync = "0.8"
-
-# Display rendering engine: ports the standalone dongle display stack from
-# hitsmaxft/rmk-dongle-display into Toykit-v2.
-#
-# We pin a single commit and only enable `bongo-cat` so the source crate pulls
-# in its own embedded-graphics-core (0.4) but NOT its own `rmk` (the
-# `rmk-display` feature is intentionally off, otherwise it would conflict with
-# the Toykit-v2-pinned RMK rev). Animation is selected by feature; the two
-# features are mutually exclusive at compile time inside the source crate:
-#   * `bongo-cat`      -> cat typing on bongo drums (current choice)
-#   * `street-fighter` -> character punching animation
-dongle-display = {
-    package = "rmk-dongle-display",
-    git = "https://github.com/hitsmaxft/rmk-dongle-display",
-    rev = "687cf0e026b74a1add66206c33d4a340d7ad10fb",
-    default-features = false,
-    features = ["bongo-cat"],
-}
 
 # nRF52 BLE stack (same as the RMK nrf52840 split example).
 nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
@@ -108,20 +64,13 @@ defmt-rtt = "1"
 panic-probe = { version = "1", features = ["print-defmt"] }
 static_cell = "2"
 
-# `_ble` / `split` are mirror stubs of RMK's feature names (see top-of-file
-# comment on `rmk`). They make `#[cfg(feature = "_ble")]` /
-# `#[cfg(feature = "split")]` valid inside this crate.
-[features]
-default = ["_ble", "split"]
-_ble = []
-split = []
-
 [build-dependencies]
 xz2 = "0.1.7"
 json = "0.12"
 const-gen = "1.6"
 
-# Three firmware images: dongle (central) + two keyboard halves.
+# Two keyboard images: left half (central, keyboard main) + right half (peripheral 0).
+# The USB dongle receiver image is built from the separate `dongle/` crate (`rmk-dongle.uf2`).
 [[bin]]
 name = "central"
 path = "src/central.rs"
@@ -129,10 +78,6 @@ path = "src/central.rs"
 [[bin]]
 name = "peripheral"
 path = "src/peripheral.rs"
-
-[[bin]]
-name = "peripheral2"
-path = "src/peripheral2.rs"
 
 [profile.dev]
 codegen-units = 1
