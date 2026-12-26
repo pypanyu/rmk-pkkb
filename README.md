@@ -24,7 +24,7 @@
 ## 使用方法
 
 1. 左半区刷 `toykit-central.uf2`、dongle 板刷 `toykit-dongle.uf2`（右半区 `toykit-peripheral.uf2` 未变可继续用）。升级不会清空左半区原有的 Vial 键位、蓝牙配对和 split 配对；dongle 固件使用单独的干净存储区 `0xF0000..0xF4000`。
-2. **蓝牙双模直连**：不给左半区插线时，它和普通 RMK 无线键盘一样工作——`User0`~`User5` 切到对应蓝牙主机槽位（长按 5 秒重新配对），`User6/User7` 切换下一个/上一个主机槽位，`User9` 在 USB/BLE 输出间切换。右半区的按键经 split 链路汇入左半区。
+2. **蓝牙双模直连**：不给左半区插线时，它和普通 RMK 无线键盘一样工作——`User0`~`User5` 切到对应蓝牙主机槽位（长按 5 秒重新配对；各通道广播名为 `Toykit 1` ~ `Toykit 6`，扫描时可区分），`User6/User7` 切换下一个/上一个主机槽位，`User9` 在 USB/BLE 输出间切换。右半区的按键经 split 链路汇入左半区。
 3. **进入 dongle 模式**：把 dongle 板插到电脑 USB；按一下默认配列（HHKB2U）**右半区底行中间键** **`User11`（DONGLE，SwitchToDongle，矩阵位置 (3,7)）**，键盘主手切到专属 dongle 槽位，并和 dongle 板配对（首次自动配对；之后自动回连）。之后所有键值经 dongle 板转发给电脑，Vial 也透传可用。长按 `User11` 5 秒 = 清除当前 dongle 绑定并寻找新的 dongle。
 4. **拔掉 dongle 数据线自动恢复双模**：dongle 断电后 BLE 链路断开，键盘主手会自动切回上一个 BLE 主机槽位（重新连接已配对的蓝牙主机，或可直接用 `User0~User5` 切槽位/配对）；也可以随时直接给左半区插 USB 线当有线键盘用。若按下 `User11` 时 dongle 不在线，30 秒内没连上也会自动退回上一个主机槽位，不会卡在 dongle 槽位。
 5. 开机默认回到主机槽位（dongle 槽位只在运行时选择，掉电重启后不会停在 dongle 槽位）。
@@ -43,7 +43,8 @@
 - dongle 槽位的链路断开（dongle 拔线/断电）且不是长按 `User11` 主动重新配对时，自动切回上一个主机槽位；
 - dongle 槽位广播 30 秒仍未连上 dongle 时，自动切回上一个主机槽位；
 - 重启后若存储里记录的是 dongle 槽位，则从主机槽位 0 启动；
-- dongle 链路使用 7.5ms 连接间隔 / latency 0（忽略主机或键盘侧默认的空闲延迟参数），降低 dongle 模式打字延迟。
+- dongle 链路使用 7.5ms 连接间隔 / latency 0（忽略主机或键盘侧默认的空闲延迟参数），降低 dongle 模式打字延迟；
+- 各蓝牙主机通道（`User0`~`User5`）广播名为 `Toykit 1` ~ `Toykit 6`，dongle 槽位保持 `Toykit`。
 
 ## 本地编译
 

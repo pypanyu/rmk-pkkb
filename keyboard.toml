@@ -169,6 +169,9 @@ num_sectors = 4
 
 [ble]
 enabled = true
+# 每个蓝牙通道广播不同的设备名：Toykit 1 ~ Toykit 6（dongle 槽位仍是 Toykit），
+# 方便手机/电脑搜索时区分要连接的是哪个通道。
+profile_name_suffix = true
 
 [split]
 connection = "ble"

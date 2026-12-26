@@ -21,7 +21,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 bash scripts/apply-rmk-patch.sh   # 幂等：已应用会跳过
 ```
 
-补丁内容：dongle 断连或 30 秒未连上时自动切回上一个 BLE 主机槽位；重启不停在 dongle 槽位；dongle 链路强制 7.5ms 连接间隔 / latency 0 降低延迟。
+补丁内容：dongle 断连或 30 秒未连上时自动切回上一个 BLE 主机槽位；重启不停在 dongle 槽位；dongle 链路强制 7.5ms 连接间隔 / latency 0 降低延迟；蓝牙主机通道广播名后缀改为空格分隔（`Toykit 1`~`Toykit 6`）。
 
 ## 编译
 
@@ -40,7 +40,7 @@ cargo make uf2 --release   # toykit-central.uf2 / toykit-peripheral.uf2 / toykit
 ## 刷写与配对
 
 1. 左半区刷 `toykit-central.uf2`，右半区刷 `toykit-peripheral.uf2`，dongle 板刷 `toykit-dongle.uf2`。
-2. 左半区与右半区通过 split BLE 互联；左半区平时就是普通 RMK 双模键盘（`User0`~`User5` 蓝牙主机槽位，`User9` 切换 USB/BLE 输出）。
+2. 左半区与右半区通过 split BLE 互联；左半区平时就是普通 RMK 双模键盘（`User0`~`User5` 蓝牙主机槽位，广播名为 `Toykit 1` ~ `Toykit 6`；`User9` 切换 USB/BLE 输出）。
 3. dongle 插电脑 USB；左半区拔掉 USB 线（用电池供电），按右半区底行中间键 `User11`（DONGLE / SwitchToDongle，默认 HHKB2U 的 (3,7) 键；RMK 补丁在读取存储键位表后会强制该位置为 User11）切到 dongle 槽位并完成绑定；之后按键走 dongle，Vial 透传可用。长按 `User11` 5 秒重新寻找 dongle。
 4. 拔掉 dongle 数据线：键盘主手自动退回上一个 BLE 主机槽位，恢复蓝牙直连双模；也可以直接给左半区插 USB 线使用。
 5. 左半区存储区仍为 `0xEC000..0xF0000`，保留原有 Vial 键位与绑定（补丁在读取存储键位表后强制第 0 层 `(3,7)` = `User11`）；dongle 板使用干净存储区 `0xF0000..0xF4000`。测试 dongle 时左半区不要插 USB 线。
