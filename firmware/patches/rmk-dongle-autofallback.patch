@@ -137,7 +137,7 @@ index 00c6146e..de58b121 100644
          select_ble_profile(selected);
          manager
      }
- diff --git a/rmk/src/dongle/mod.rs b/rmk/src/dongle/mod.rs
+diff --git a/rmk/src/dongle/mod.rs b/rmk/src/dongle/mod.rs
 index ce10c61f..cc0d0c2e 100644
 --- a/rmk/src/dongle/mod.rs
 +++ b/rmk/src/dongle/mod.rs
@@ -159,7 +159,7 @@ index ce10c61f..cc0d0c2e 100644
              debug!("[dongle] conn param accept error: {:?}", e);
          }
      }
- diff --git a/rmk/src/keymap/storage.rs b/rmk/src/keymap/storage.rs
+diff --git a/rmk/src/keymap/storage.rs b/rmk/src/keymap/storage.rs
 index 42a3c3b6..58ae6699 100644
 --- a/rmk/src/keymap/storage.rs
 +++ b/rmk/src/keymap/storage.rs
