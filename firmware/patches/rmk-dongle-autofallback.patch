@@ -122,7 +122,7 @@ index e0557a19..69c3a318 100644
              join(phy_task, battery_task),
              writer_task,
              dongle_events,
- diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
+diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
 index 00c6146e..de58b121 100644
 --- a/rmk/src/ble_stack/profile.rs
 +++ b/rmk/src/ble_stack/profile.rs
