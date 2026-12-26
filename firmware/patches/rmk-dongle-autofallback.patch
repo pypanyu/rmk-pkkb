@@ -1,7 +1,8 @@
 diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
---- a/rmk/src/ble/mod.rs	2026-12-17 20:16:12.674055000 +0800
-+++ b/rmk/src/ble/mod.rs	2026-12-25 23:31:25.016804000 +0800
-@@ -364,11 +364,24 @@
+index e0557a19..69c3a318 100644
+--- a/rmk/src/ble/mod.rs
++++ b/rmk/src/ble/mod.rs
+@@ -364,11 +364,24 @@ async fn run_ble_keyboard<
          const FAST_ADV: Duration = Duration::from_secs(30);
          // Start of the current advertising period; `None` while asleep until input.
          let mut adv_start = Some(Instant::now());
@@ -26,7 +27,7 @@ diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
              let name = server.profile_name(profile_id);
              let local_address = cfg!(feature = "ext_adv")
                  .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(address, profile_id)));
-@@ -403,8 +416,11 @@
+@@ -403,8 +416,11 @@ async fn run_ble_keyboard<
                      },
                  };
                  // Fast advertising stops early, so it restarts at the slow interval.
@@ -38,7 +39,7 @@ diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
                      _ => start + ADV_PERIOD,
                  };
                  set_stack_bond(stack, bond.as_ref().map(|bond| bond.info.clone()));
-@@ -428,6 +444,18 @@
+@@ -428,6 +444,18 @@ async fn run_ble_keyboard<
              .await
              {
                  Either3::First(Ok(gatt_conn)) => gatt_conn,
@@ -57,7 +58,7 @@ diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
                  // Only fast advertising ended; the advertising period continues.
                  Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
                      if adv_start.is_some_and(|start| Instant::now() < start + ADV_PERIOD) =>
-@@ -507,6 +535,16 @@
+@@ -507,6 +535,16 @@ async fn run_ble_keyboard<
                          adv_start = Some(Instant::now());
                      }
                      set_ble_state(ended, BleState::Inactive);
@@ -74,10 +75,58 @@ diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
                      continue;
                  }
              };
-diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
---- a/rmk/src/ble_stack/profile.rs	2026-12-17 20:16:12.755090000 +0800
-+++ b/rmk/src/ble_stack/profile.rs	2026-12-25 23:31:25.030847000 +0800
-@@ -85,6 +85,10 @@
+@@ -703,6 +741,37 @@ async fn serve_keyboard_connection<
+         }
+     };
+ 
++    // Host links use the gentle Apple-friendly 15ms/7.5ms schedule with high peripheral
++    // latency. That is terrible for a dongle link (typing latency up to several hundred ms),
++    // so the dongle profile gets a dedicated low-latency schedule: 7.5ms interval, latency 0.
++    let conn_params_task = async {
++        #[cfg(feature = "dongle")]
++        if dongle_link {
++            // Give the freshly established link a moment, then insist on low latency.
++            Timer::after_millis(500).await;
++            loop {
++                if update_conn_params(
++                    stack,
++                    conn.raw(),
++                    &RequestedConnParams {
++                        min_connection_interval: Duration::from_micros(7500),
++                        max_connection_interval: Duration::from_micros(7500),
++                        max_latency: 0,
++                        supervision_timeout: Duration::from_secs(4),
++                        ..Default::default()
++                    },
++                )
++                .await
++                {
++                    break;
++                }
++                Timer::after_millis(1000).await;
++            }
++            core::future::pending::<()>().await;
++        }
++        set_conn_params(stack, conn).await;
++    };
++
+     select(
+         gatt_events_task(
+             server,
+@@ -714,7 +783,7 @@ async fn serve_keyboard_connection<
+         ),
+         join5(
+             host_sessions,
+-            set_conn_params(stack, conn),
++            conn_params_task,
+             join(phy_task, battery_task),
+             writer_task,
+             dongle_events,
+ diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
+index 00c6146e..de58b121 100644
+--- a/rmk/src/ble_stack/profile.rs
++++ b/rmk/src/ble_stack/profile.rs
+@@ -85,6 +85,10 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
          for profile in 0..PROFILES as u8 {
              set_ble_bonded(profile, manager.bond_info(profile).is_some());
          }
@@ -88,3 +137,105 @@ diff --git a/rmk/src/ble_stack/profile.rs b/rmk/src/ble_stack/profile.rs
          select_ble_profile(selected);
          manager
      }
+ diff --git a/rmk/src/dongle/mod.rs b/rmk/src/dongle/mod.rs
+index ce10c61f..cc0d0c2e 100644
+--- a/rmk/src/dongle/mod.rs
++++ b/rmk/src/dongle/mod.rs
+@@ -387,7 +387,16 @@ where
+     }
+ 
+     async fn accept_conn_params(&self, req: ConnectionParamsRequest) {
+-        if let Err(e) = req.accept(None, self.stack).await {
++        // Never let the keyboard's host-friendly (15ms / 7.5ms + high latency) schedule
++        // take over the dongle link: force a low-latency 7.5ms interval with latency 0.
++        let fast = RequestedConnParams {
++            min_connection_interval: Duration::from_micros(7500),
++            max_connection_interval: Duration::from_micros(7500),
++            max_latency: 0,
++            supervision_timeout: Duration::from_secs(4),
++            ..Default::default()
++        };
++        if let Err(e) = req.accept(Some(&fast), self.stack).await {
+             debug!("[dongle] conn param accept error: {:?}", e);
+         }
+     }
+ diff --git a/rmk/src/keymap/storage.rs b/rmk/src/keymap/storage.rs
+index 42a3c3b6..58ae6699 100644
+--- a/rmk/src/keymap/storage.rs
++++ b/rmk/src/keymap/storage.rs
+@@ -18,28 +18,31 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
+         storage: &'a mut Storage<F>,
+         behavior: &'a mut BehaviorConfig,
+     ) -> impl core::future::Future<Output = Result<(), ()>> + 'a {
+-        storage.for_each_item(move |key, value| match (key, value) {
++        async move {
++        let result = {
++            let this = &mut *self;
++            storage.for_each_item(move |key, value| match (key, value) {
+             (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)) => {
+                 let layer = layer as usize;
+                 let row = row as usize;
+                 let col = col as usize;
+                 if layer < NUM_LAYER && row < ROW && col < COL {
+-                    self.keymap[layer][row][col] = action;
++                    this.keymap[layer][row][col] = action;
+                 }
+             }
+             (StorageKey::Encoder { layer, idx }, StorageValue::EncoderAction(action)) => {
+                 let idx = idx as usize;
+                 let layer = layer as usize;
+                 if layer < NUM_LAYER && idx < NUM_ENCODER {
+-                    self.encoder_map[layer][idx] = action;
++                    this.encoder_map[layer][idx] = action;
+                 }
+             }
+             (StorageKey::DefaultLayer, StorageValue::DefaultLayer(layer)) => behavior.default_layer = layer,
+-            (StorageKey::LayoutOption, StorageValue::LayoutOption(option)) => self.layout_option = option,
++            (StorageKey::LayoutOption, StorageValue::LayoutOption(option)) => this.layout_option = option,
+             (StorageKey::MacroChunk(idx), StorageValue::MacroChunk(bytes)) => {
+-                if let Some(chunk) = self.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize) {
++                if let Some(chunk) = this.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize) {
+                     *chunk = bytes;
+-                    self.macros_stored = true;
++                    this.macros_stored = true;
+                 }
+             }
+             (StorageKey::BehaviorConfig, StorageValue::BehaviorConfig(c)) => {
+@@ -69,15 +72,33 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
+                 let idx = idx as usize;
+                 if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
+                     saved.update(slot);
+-                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+-                    if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
++                    let mut pool = KeyGroupPool::new(&mut this.key_group_pool);
++                    if !pool.update(&mut this.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
+                         warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+                     }
+-                    self.auto_mouse_stored[idx] = true;
++                    this.auto_mouse_stored[idx] = true;
+                 }
+             }
+             _ => {}
+-        })
++            })
++        }
++        .await;
++        // Toykit tri-mode: keep the physical dongle-switch key usable even when an older
++        // Vial/stored keymap from flash still has RAlt at (3,7) and User11 on a position
++        // hidden by the default HHKB2U layout. The dongle slot is always User(N + 5).
++        #[cfg(feature = "dongle")]
++        {
++            if let Some(layer0) = self.keymap.get_mut(0)
++                && let Some(row) = layer0.get_mut(3)
++                && let Some(key) = row.get_mut(7)
++            {
++                *key = crate::types::action::KeyAction::Single(crate::types::action::Action::User(
++                    crate::NUM_BLE_PROFILES as u8 + 5,
++                ));
++            }
++        }
++        result
++        }
+     }
+ 
+     /// Overwrite every item the layout owns with the compiled-in defaults, so a value a host
