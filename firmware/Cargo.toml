@@ -14,10 +14,6 @@ path = "src/central.rs"
 name = "peripheral"
 path = "src/peripheral.rs"
 
-[[bin]]
-name = "dongle"
-path = "src/dongle.rs"
-
 [dependencies]
 rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682c2ece76ce80556", features = [
     "nrf52840_ble",
@@ -26,7 +22,9 @@ rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682
     "async_matrix",
     "adafruit_bl",
     "subrating",
-    # tri-mode dongle：键盘主手（左半区）获得 dongle 槽位与 SwitchToDongle 键
+    # tri-mode dongle：键盘主手（左半区）获得 dongle 槽位与 SwitchToDongle 键。
+    # 注意：dongle 接收器是独立 crate（firmware/dongle），不要把 dongle 二进制并进这里——
+    # 这个 package 开着 ext_adv/split，而 dongle 接收器只能用 legacy scan（见 dongle/Cargo.toml）。
     "dongle",
 ] }
 

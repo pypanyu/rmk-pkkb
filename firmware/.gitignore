@@ -3,3 +3,4 @@
 *.uf2
 *.elf
 *.bin
+/dongle/target

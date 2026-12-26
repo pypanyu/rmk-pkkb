@@ -74,11 +74,14 @@ args = [
 ]
 dependencies = ["objcopy-peripheral"]
 
+# dongle 是独立 crate（firmware/dongle）：不带 ext_adv，才能用 legacy scan 发现键盘。
+# 在 ./dongle 目录里编译，产物统一输出到 firmware/ 根目录（toykit-dongle.hex/.uf2）。
 [tasks.objcopy-dongle]
 install_crate = { crate_name = "cargo-binutils", binary = "cargo", test_arg = [
     "objcopy",
     "--help",
 ] }
+cwd = "./dongle"
 command = "cargo"
 args = [
     "objcopy",
@@ -88,7 +91,7 @@ args = [
     "--",
     "-O",
     "ihex",
-    "toykit-dongle.hex",
+    "../toykit-dongle.hex",
 ]
 dependencies = ["install-llvm-tools", "flip-link"]
 
@@ -97,13 +100,14 @@ install_crate = { crate_name = "cargo-hex-to-uf2", binary = "cargo", test_arg = 
     "hex-to-uf2",
     "--help",
 ] }
+cwd = "./dongle"
 command = "cargo"
 args = [
     "hex-to-uf2",
     "--input-path",
-    "toykit-dongle.hex",
+    "../toykit-dongle.hex",
     "--output-path",
-    "toykit-dongle.uf2",
+    "../toykit-dongle.uf2",
     "--family",
     "nrf52840",
 ]

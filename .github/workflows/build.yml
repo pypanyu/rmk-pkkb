@@ -39,7 +39,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: firmware -> target
+          workspaces: |
+            firmware -> target
+            firmware/dongle -> target
           # 补丁内容变化时换缓存 key，避免复用未打补丁的 rmk 编译产物
           key: rmk-dongle-autofallback-${{ hashFiles('firmware/patches/rmk-dongle-autofallback.patch') }}
 
@@ -57,6 +59,8 @@ jobs:
         run: |
           unset CC
           cargo build --release
+          # dongle 接收器是独立 crate（不带 ext_adv，走 legacy scan；见 firmware/dongle/Cargo.toml）
+          (cd dongle && cargo build --release)
           cargo make uf2 --release
 
       - name: Upload central (left half / keyboard main) uf2
