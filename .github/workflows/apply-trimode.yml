@@ -1,4 +1,4 @@
-name: Apply tri-mode firmware source (one-off)
+name: Apply tri-mode firmware source (one-off, v2)
 
 on:
   push:
