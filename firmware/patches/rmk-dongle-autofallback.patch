@@ -1,3 +1,16 @@
+diff --git a/rmk/src/ble/ble_server.rs b/rmk/src/ble/ble_server.rs
+index b8ac166d..4f40878b 100644
+--- a/rmk/src/ble/ble_server.rs
++++ b/rmk/src/ble/ble_server.rs
+@@ -124,7 +124,7 @@ impl Server<'_> {
+             let mut name =
+                 heapless::String::try_from(self.profile_name.product_name).expect("product name is too long for BLE");
+             if (slot as usize) < crate::NUM_BLE_PROFILES {
+-                write!(name, "_{}", slot + 1).expect("product name including BLE profile suffix exceeds 16 bytes");
++                write!(name, " {}", slot + 1).expect("product name including BLE profile suffix exceeds 16 bytes");
+             }
+             name
+         })
 diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
 index e0557a19..69c3a318 100644
 --- a/rmk/src/ble/mod.rs
