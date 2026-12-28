@@ -57,7 +57,7 @@ export CC_thumbv7em_none_eabihf=arm-none-eabi-gcc
 export LIBCLANG_PATH=$(dirname "$(find /usr/lib -name 'libclang.so*' 2>/dev/null | head -n1)")
 bash scripts/apply-rmk-patch.sh             # 给 Cargo checkout 的 RMK cc8451e2 打自动回退补丁（已打过会跳过）
 cargo build --release                        # central / peripheral
-(cd dongle && cargo build --release)         # dongle 独立 crate（不带 ext_adv）
+(cd dongle && cargo build --release)         # dongle 独立 crate（dongle + ext_adv）
 cargo make uf2 --release                     # toykit-central.uf2 / toykit-peripheral.uf2 / toykit-dongle.uf2（+ .hex）
 ```
 

@@ -59,7 +59,7 @@ jobs:
         run: |
           unset CC
           cargo build --release
-          # dongle 接收器是独立 crate（不带 ext_adv，走 legacy scan；见 firmware/dongle/Cargo.toml）
+          # dongle 接收器是独立 crate（同样开 ext_adv；见 firmware/dongle/Cargo.toml）
           (cd dongle && cargo build --release)
           cargo make uf2 --release
 

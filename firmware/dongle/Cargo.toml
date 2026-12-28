@@ -11,13 +11,14 @@ path = "src/main.rs"
 
 # 重要：dongle 必须是**独立 crate**，不能和键盘的 central/peripheral 共用同一个 rmk feature 集：
 #   * 键盘主手（central）需要 ext_adv + split + async_matrix；
-#   * dongle 只需要 dongle + nrf52840_ble + storage + vial。
+#   * dongle 只需要 dongle + nrf52840_ble + storage + vial + ext_adv。
 # Cargo 的 feature 是整个 package 统一的：如果 dongle 和 central 同一个 package，
-# dongle 也会被编进 ext_adv，RMK 的扫描会走 scanner.scan_ext()/connect_ext()，
-# 而这里的 SDC 只配置了 support_scan/support_central（不是 support_ext_scan），
-# 结果 dongle 启动扫描失败并无限重试，永远发现不了键盘。
-# 对齐 RMK 官方示例 examples/use_rust/nrf_dongle/dongle 的 feature 组合：
-# dongle 走传统 scan/connect（legacy PDU），键盘主手的 ext_adv 广播用的也是 legacy PDU，两者互通。
+# dongle 也会被编进 split / async_matrix，这里不需要这些键盘侧功能。
+#
+# dongle 同样开启 ext_adv：仓库根 keyboard.toml 的 `[ble] profile_name_suffix = true`
+# 要求所有带 BLE 的镜像都编译 `ext_adv`（rmk-types 构建期校验），否则 dongle 构建会 panic。
+# 因此这里的 SDC 也对应配置了 support_ext_scan + support_ext_central（见 src/main.rs），
+# RMK 的扫描/连接走 scanner.scan_ext()/connect_ext()，能正常收到键盘主手广播的扩展广播报告。
 [dependencies]
 rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682c2ece76ce80556", default-features = false, features = [
     "defmt",
@@ -26,6 +27,7 @@ rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682
     "dongle",
     "nrf52840_ble",
     "adafruit_bl",
+    "ext_adv",
 ] }
 
 embassy-executor = { version = "0.10", features = [

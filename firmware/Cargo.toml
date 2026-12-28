@@ -24,7 +24,7 @@ rmk = { git = "https://github.com/rmk-rs/rmk", rev = "cc8451e258bb294523f8447682
     "subrating",
     # tri-mode dongle：键盘主手（左半区）获得 dongle 槽位与 SwitchToDongle 键。
     # 注意：dongle 接收器是独立 crate（firmware/dongle），不要把 dongle 二进制并进这里——
-    # 这个 package 开着 ext_adv/split，而 dongle 接收器只能用 legacy scan（见 dongle/Cargo.toml）。
+    # 这个 package 开着 split/async_matrix 等键盘侧功能，dongle 接收器不需要这些（见 dongle/Cargo.toml）。
     "dongle",
 ] }
 

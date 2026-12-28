@@ -11,8 +11,9 @@
 //! 现在 USB 作为独立 task 最先 spawn，并主动让出一次执行权，保证插上电脑就能先枚举出 USB 设备；
 //! MPSL/SDC 初始化失败时也只在日志里报错并保持 USB 存活，不会 panic 导致整机挂死。
 //!
-//! 本 crate **不启用** `ext_adv` / `split` / `async_matrix`（见 Cargo.toml 注释），
-//! 所以 RMK 的扫描/连接走传统 legacy 接口，和这里的 SDC 能力（support_scan + support_central）一致。
+//! 本 crate 启用 `ext_adv`（见 Cargo.toml 注释），RMK 的扫描/连接走扩展接口
+//! （scanner.scan_ext() / connect_ext()），与这里的 SDC 能力
+//! （support_ext_scan + support_ext_central + support_ext_adv）保持一致。
 
 #![no_std]
 #![no_main]
@@ -78,6 +79,10 @@ fn build_sdc<'d, const N: usize>(
     let builder = sdc::Builder::new()?
         .support_scan()
         .support_central()
+        // ext_adv 下 RMK 使用扩展扫描/扩展发起连接（scan_ext/connect_ext）。
+        .support_ext_scan()
+        .support_ext_central()
+        .support_ext_adv()
         .support_dle_central()
         .support_phy_update_central()
         .support_le_2m_phy()

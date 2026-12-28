@@ -3,7 +3,7 @@
 完整 cargo 工程，配置在仓库根目录的 `../keyboard.toml` 和 `../vial.json`（`.cargo/config.toml` 的
 `KEYBOARD_TOML_PATH` 与 `build.rs` 已指向它们）。
 
-固件分为两个 crate：主工程 `firmware/`（`central` / `peripheral`，features：`nrf52840_ble + ext_adv + split + async_matrix + adafruit_bl + subrating + dongle`）和独立接收器 crate `firmware/dongle/`（`dongle`，不带 `ext_adv/split`，走 legacy scan；独立存储区 `0xF0000..0xF4000` + 8KB SDC 内存池，USB 优先启动）：
+固件分为两个 crate：主工程 `firmware/`（`central` / `peripheral`，features：`nrf52840_ble + ext_adv + split + async_matrix + adafruit_bl + subrating + dongle`）和独立接收器 crate `firmware/dongle/`（`dongle + ext_adv`，不带 `split`，SDC 开 ext scan/central；独立存储区 `0xF0000..0xF4000` + 8KB SDC 内存池，USB 优先启动）：
 
 | bin | 烧到哪 | 角色 | 源码 |
 | --- | --- | --- | --- |
