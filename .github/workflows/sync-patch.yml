@@ -1,0 +1,51 @@
+name: Sync multi-keyboard dongle sources (one-off)
+
+on:
+  push:
+    paths:
+      - .github/workflows/sync-patch.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: Toykit-v2
+
+      - name: Download files from CDN and verify sha256
+        run: |
+          set -euo pipefail
+          sync() {
+            local path="$1" url="$2" sha="$3"
+            mkdir -p "$(dirname "$path")"
+            curl -fsSL --retry 5 --retry-all-errors -o "$path" "$url"
+            echo "$sha  $path" | sha256sum -c -
+          }
+          sync "patches/rmk-dongle-autofallback.patch" "https://aka.doubaocdn.com/s/mRVhg0p5kM" "fb76bc480ca96d43d7516c08645372d33ad1e5ae03f11a6339417244beeb2b77"
+          sync ".gitignore" "https://aka.doubaocdn.com/s/V1nRGjBY6P" "50275abe3873e9def266b82780c23f634ea55bbb0df7ece5223dd8096ade16b5"
+          sync "dongle/src/main.rs" "https://aka.doubaocdn.com/s/IVK4m4M7vU" "9e7fce2ffb34f177b1e933aba153682ffc0d22f070bfc2fa0feb94b0acfb6a55"
+          sync "keyboard.toml" "https://aka.doubaocdn.com/s/oiLF8239gI" "2cd592f423e1bf94bdf9d66fcbbfb566ad285d1e400da8982052546b4db6c231"
+          sync "vial.json" "https://aka.doubaocdn.com/s/3vVZIn2IgZ" "04d5ae55bc5c17d99aba1236971c1689426966d92bf953b77f7e7a1182c77383"
+          sync "reset/Cargo.toml" "https://aka.doubaocdn.com/s/jng9BEbg2J" "9b28ee81193e6a35a279c21a85541b162c0464c034cedb57a0ff94811b646376"
+          sync "reset/build.rs" "https://aka.doubaocdn.com/s/BWW5QSUyKA" "39a73b0a45360872e0bb89a688b81c01433402dc3c287bbdedc5b2933cf77356"
+          sync "reset/memory.x" "https://aka.doubaocdn.com/s/DCPtfUs7WO" "aa995250a240cd55cb7be66c4f06616ddb1c05cf42e57165aff67d1f19b53fcb"
+          sync "reset/src/main.rs" "https://aka.doubaocdn.com/s/ZOteF7eC5P" "dd2bab08a6e6c9467d2906ce6bbae87332321dd536fb3292da44dccf04a50f75"
+          sync "reset/README.md" "https://aka.doubaocdn.com/s/Hlx9X6P25k" "71bf027ee8fd7576a2e5c2c34587c47ef5161d9f4b63be9f80ebbb1b21b217a2"
+          sync "reset/.gitignore" "https://aka.doubaocdn.com/s/uvgpZoNKvA" "c7a34c371ed587ed06b1caa6673aab1fd15a5edf2b46a41941e8cc794eea3647"
+          sync "reset/.cargo/config.toml" "https://aka.doubaocdn.com/s/0O6V4urEqA" "f5fbd7094e0c724de5151d112200fe40e436d1acb9e37d5ed54f5206e6a0372c"
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "feat(firmware): multi-keyboard dongle (3 parallel BLE links + 3 bond slots); multi-layout; 2.4G Clear; Vial-over-dongle fix; reset firmware [release]"
+          git push origin HEAD:Toykit-v2
