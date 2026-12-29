@@ -1,5 +1,8 @@
 name: Sync multi-keyboard dongle sources (one-off)
 
+# One-off helper: downloads the multi-keyboard dongle sources from CDN, verifies sha256,
+# and commits them to Toykit-v2 with [release] so the firmware build runs afterwards.
+
 on:
   push:
     paths:
