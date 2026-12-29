@@ -39,7 +39,7 @@ use nrf_mpsl::Flash;
 use nrf_sdc::mpsl::MultiprotocolServiceLayer;
 use nrf_sdc::{self as sdc, mpsl};
 use panic_probe as _;
-use rmk::ble::{SDC_PACKET_SIZE, SDC_RX_BUFFERS, SDC_TX_BUFFERS};
+use rmk::ble::SDC_PACKET_SIZE;
 use rmk::config::{DeviceConfig, StorageConfig};
 use rmk::core_traits::Runnable;
 use rmk::display::DisplayProcessor;
@@ -80,8 +80,12 @@ async fn usb_task(mut transport: UsbTransport<'static, DongleUsbDriver, DongleRo
 
 /// SDC 内存池给足余量：nrf-sdc 的 `build()` 在 N < required_memory() 时会返回 EINVAL，
 /// 之前按 RMK 的公式算出来只有 3704 字节，偏小会让整个 BLE 初始化静默失败
-/// （USB 正常枚举但永远不扫描/连接）。这里直接给 8KB，并在日志里打印实际需求。
-const SDC_MEM_SIZE: usize = 8192;
+/// （USB 正常枚举但永远不扫描/连接）。B-1 多设备：3 条同时链路，给 24KB，并在日志里打印实际需求。
+const SDC_MEM_SIZE: usize = 24576;
+
+/// B-1 多设备：3 条 BLE 链路同时在线，每链路 2 个 TX/RX 缓冲有余量（原单链路 3/3）。
+const DONGLE_SDC_TX_BUFFERS: u8 = 6;
+const DONGLE_SDC_RX_BUFFERS: u8 = 6;
 
 /// Central-only（扫描 + 发起连接）的 SoftDevice Controller 配置：dongle 只找键盘，不广播。
 fn build_sdc<'d, const N: usize>(
@@ -96,13 +100,13 @@ fn build_sdc<'d, const N: usize>(
         .support_dle_central()
         .support_phy_update_central()
         .support_le_2m_phy()
-        // 一个键盘，一条链路。
-        .central_count(1)?
+        // B-1 多设备：同时最多 3 把键盘（3 条链路）。
+        .central_count(3)?
         .buffer_cfg(
             SDC_PACKET_SIZE as u16,
             SDC_PACKET_SIZE as u16,
-            SDC_TX_BUFFERS,
-            SDC_RX_BUFFERS,
+            DONGLE_SDC_TX_BUFFERS,
+            DONGLE_SDC_RX_BUFFERS,
         )?;
     match builder.required_memory() {
         Ok(required) => info!("SDC memory required {} bytes, allocated {}", required, N),

@@ -1,0 +1,8 @@
+/target/
+/dongle/target/
+/reset/target/
+*.uf2
+*.hex
+/Cargo.lock
+/dongle/Cargo.lock
+/reset/Cargo.lock

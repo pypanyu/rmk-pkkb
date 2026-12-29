@@ -1,3 +1,38 @@
+diff --git a/rmk-config/src/resolved/build_constants.rs b/rmk-config/src/resolved/build_constants.rs
+index 60d1fcf6..a77dd82e 100644
+--- a/rmk-config/src/resolved/build_constants.rs
++++ b/rmk-config/src/resolved/build_constants.rs
+@@ -146,7 +146,14 @@ impl crate::KeyboardTomlConfig {
+         let ble = self.ble.clone().unwrap_or_default();
+         let ble_profile_name_suffix = ble.profile_name_suffix;
+         let num_host_links = if active_features.contains(&"_ble") {
+-            if ble_profile_name_suffix && !active_features.contains(&"_ext_adv") {
++            // Toykit tri-mode: the USB dongle receiver crate compiles against the same
++            // keyboard.toml (shared compile-time constants) but deliberately does NOT enable
++            // ext_adv (it only scans with legacy PDUs). The suffixed advertising names are
++            // produced by the keyboard central (left half), which does enable ext_adv.
++            if ble_profile_name_suffix
++                && !active_features.contains(&"_ext_adv")
++                && !active_features.contains(&"dongle")
++            {
+                 return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
+             }
+             let links = ble.max_connections.unwrap_or(1);
+diff --git a/rmk/Cargo.toml b/rmk/Cargo.toml
+index 60b01238..cd7a0bd9 100644
+--- a/rmk/Cargo.toml
++++ b/rmk/Cargo.toml
+@@ -38,6 +38,10 @@ host_lock = []
+ ## vial).
+ rynk = ["host", "host_lock", "rmk-types/rynk"]
+ 
++## Enable the dongle's 3 independent keyboard HID interfaces (B-1 multi-keyboard):
++## one USB keyboard interface per dongle bond slot, with per-slot LED state.
++dongle_usb_slots = ["dongle"]
++
+ ## Enable dongle support.
+ dongle = [
+     "storage",
 diff --git a/rmk/src/ble/ble_server.rs b/rmk/src/ble/ble_server.rs
 index b8ac166d..4f40878b 100644
 --- a/rmk/src/ble/ble_server.rs
@@ -11,11 +46,35 @@ index b8ac166d..4f40878b 100644
              }
              name
          })
+diff --git a/rmk/src/ble/dongle_event.rs b/rmk/src/ble/dongle_event.rs
+index de9299c0..608f1a2d 100644
+--- a/rmk/src/ble/dongle_event.rs
++++ b/rmk/src/ble/dongle_event.rs
+@@ -31,6 +31,19 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
+     let mut peripheral_battery = PeripheralBatteryEvent::subscriber();
+ 
+     let queue_events = async {
++        // Toykit tri-mode: `BatteryStatusEvent` / `PeripheralBatteryEvent` are only published when the
++        // level *changes*, so a freshly connected dongle would show `--` until the next change.
++        // Push the cached battery snapshot once when the dongle link comes up.
++        let _ = queue.try_send(DongleEvent::Battery(BatteryStatusEvent::from(
++            crate::input_device::battery::current_battery_status(),
++        )));
++        #[cfg(feature = "split")]
++        if let Some(status) = crate::state::current_peripheral_battery_status(0) {
++            let _ = queue.try_send(DongleEvent::PeripheralBattery(PeripheralBatteryEvent {
++                id: 0,
++                state: BatteryStatusEvent(status),
++            }));
++        }
+         loop {
+             let next_peripheral_battery = async {
+                 #[cfg(feature = "split")]
 diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
-index e0557a19..69c3a318 100644
+index e0557a19..af7e6d5b 100644
 --- a/rmk/src/ble/mod.rs
 +++ b/rmk/src/ble/mod.rs
-@@ -364,11 +364,24 @@ async fn run_ble_keyboard<
+@@ -364,11 +364,30 @@ async fn run_ble_keyboard<
          const FAST_ADV: Duration = Duration::from_secs(30);
          // Start of the current advertising period; `None` while asleep until input.
          let mut adv_start = Some(Instant::now());
@@ -28,6 +87,12 @@ index e0557a19..69c3a318 100644
 +        // How long the keyboard waits for its dongle before returning to the host profile.
 +        #[cfg(feature = "dongle")]
 +        const DONGLE_FALLBACK_TIMEOUT: Duration = Duration::from_secs(30);
++        // How long a bonded keyboard directs its advertisement at the stored dongle address
++        // before treating the bond as stale (dongle re-flashed / reset and no longer knows
++        // this keyboard) and switching to "seeking a dongle" for the rest of the fallback window.
++        // A live bonded dongle answers the directed advertisement within a second.
++        #[cfg(feature = "dongle")]
++        const DONGLE_DIRECTED_PROBE: Duration = Duration::from_secs(5);
          // Let USB detection run before the first advertisement.
          Timer::after_millis(10).await;
  
@@ -40,22 +105,43 @@ index e0557a19..69c3a318 100644
              let name = server.profile_name(profile_id);
              let local_address = cfg!(feature = "ext_adv")
                  .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(address, profile_id)));
-@@ -403,8 +416,11 @@ async fn run_ble_keyboard<
+@@ -403,8 +422,16 @@ async fn run_ble_keyboard<
                      },
                  };
                  // Fast advertising stops early, so it restarts at the slow interval.
++                // A directed advertisement to a bonded dongle only gets a short probe window:
++                // when nothing answers, the bond is stale and the keyboard switches to
++                // "seeking" within the same fallback window (see the timeout handler below).
 +                // A dongle that isn't found within the fallback window hands back to the host profile.
                  let stop = match adv {
                      Adv::Host { fast: true, .. } => fast_until,
++                    #[cfg(feature = "dongle")]
++                    Adv::Directed(_) if profile_id == DONGLE_PROFILE => start + DONGLE_DIRECTED_PROBE,
 +                    #[cfg(feature = "dongle")]
 +                    _ if profile_id == DONGLE_PROFILE => start + DONGLE_FALLBACK_TIMEOUT,
                      _ => start + ADV_PERIOD,
                  };
                  set_stack_bond(stack, bond.as_ref().map(|bond| bond.info.clone()));
-@@ -428,6 +444,18 @@ async fn run_ble_keyboard<
+@@ -428,6 +455,34 @@ async fn run_ble_keyboard<
              .await
              {
                  Either3::First(Ok(gatt_conn)) => gatt_conn,
++                // Toykit: the bonded dongle never answered the directed advertisement during the
++                // probe window, so the stored dongle bond is stale (dongle was re-flashed, reset to
++                // factory settings or replaced and no longer knows this keyboard). Drop the stale
++                // bond and keep advertising as "seeking a dongle" for the rest of the fallback
++                // window, so a bondless dongle's pairing window can pick this keyboard up.
++                #[cfg(feature = "dongle")]
++                Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
++                    if profile_id == DONGLE_PROFILE
++                        && bond.is_some()
++                        && adv_start.is_some_and(|start| Instant::now() < start + DONGLE_FALLBACK_TIMEOUT) =>
++                {
++                    info!("Bonded dongle did not answer, dropping the stale dongle bond and seeking a new dongle");
++                    profile_manager.clear_bond(DONGLE_PROFILE);
++                    set_ble_state(profile_id, BleState::Inactive);
++                    continue;
++                }
 +                // No dongle answered within the fallback window: return to the previous host profile
 +                // instead of staying stuck in the dongle slot.
 +                #[cfg(feature = "dongle")]
@@ -71,7 +157,7 @@ index e0557a19..69c3a318 100644
                  // Only fast advertising ended; the advertising period continues.
                  Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
                      if adv_start.is_some_and(|start| Instant::now() < start + ADV_PERIOD) =>
-@@ -507,6 +535,16 @@ async fn run_ble_keyboard<
+@@ -507,6 +562,16 @@ async fn run_ble_keyboard<
                          adv_start = Some(Instant::now());
                      }
                      set_ble_state(ended, BleState::Inactive);
@@ -88,7 +174,7 @@ index e0557a19..69c3a318 100644
                      continue;
                  }
              };
-@@ -703,6 +741,37 @@ async fn serve_keyboard_connection<
+@@ -703,6 +768,37 @@ async fn serve_keyboard_connection<
          }
      };
  
@@ -126,7 +212,7 @@ index e0557a19..69c3a318 100644
      select(
          gatt_events_task(
              server,
-@@ -714,7 +783,7 @@ async fn serve_keyboard_connection<
+@@ -714,7 +810,7 @@ async fn serve_keyboard_connection<
          ),
          join5(
              host_sessions,
@@ -150,11 +236,519 @@ index 00c6146e..de58b121 100644
          select_ble_profile(selected);
          manager
      }
+diff --git a/rmk/src/ble_stack/scan.rs b/rmk/src/ble_stack/scan.rs
+index af840c0a..c13482a3 100644
+--- a/rmk/src/ble_stack/scan.rs
++++ b/rmk/src/ble_stack/scan.rs
+@@ -47,8 +47,12 @@ pub(crate) async fn start_scan<'a, C: Controller + CentralCmds>(
+         #[cfg(not(feature = "ext_adv"))]
+         let scan = scanner.scan(&config);
+         match scan.await {
+-            Ok(session) => return session,
+-            Err(_) => Timer::after_millis(500).await,
++            Ok(session) => {
++                return session;
++            }
++            Err(_) => {
++                Timer::after_millis(500).await
++            }
+         }
+     }
+ }
+diff --git a/rmk/src/channel.rs b/rmk/src/channel.rs
+index 86f4fac9..5b63b849 100644
+--- a/rmk/src/channel.rs
++++ b/rmk/src/channel.rs
+@@ -32,6 +32,15 @@ pub static USB_REPORT_CHANNEL: ReportChannel = Channel::new();
+ #[cfg(feature = "_ble")]
+ pub static BLE_REPORT_CHANNEL: ReportChannel = Channel::new();
+ 
++/// Per-slot USB report channels of the dongle's independent keyboard HID
++/// interfaces (B-1 multi-keyboard). Index = dongle bond slot
++/// (`0..crate::dongle::DONGLE_DEVICES`); slot 0 is the dongle's primary keyboard
++/// interface, slots 1.. are the extra ones. Fed by
++/// `crate::state::send_hid_report_slot`, drained by the per-slot USB writers.
++#[cfg(feature = "dongle_usb_slots")]
++pub static DONGLE_REPORT_CHANNELS: [ReportChannel; crate::dongle::DONGLE_DEVICES] =
++    [Channel::new(), Channel::new(), Channel::new()];
++
+ pub(crate) fn report_channel(transport: ConnectionType) -> Option<&'static ReportChannel> {
+     match transport {
+         #[cfg(not(feature = "_no_usb"))]
 diff --git a/rmk/src/dongle/mod.rs b/rmk/src/dongle/mod.rs
-index ce10c61f..cc0d0c2e 100644
+index ce10c61f..6cbe2bbf 100644
 --- a/rmk/src/dongle/mod.rs
 +++ b/rmk/src/dongle/mod.rs
-@@ -387,7 +387,16 @@ where
+@@ -21,10 +21,10 @@ use core::ops::ControlFlow;
+ use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeSetPhy};
+ use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
+ use bt_hci::param::{AddrKind, BdAddr, LeAdvEventKind, Status};
+-use embassy_futures::join::join3;
++use embassy_futures::join::{join, join4};
+ use embassy_futures::select::{Either, select, select3};
+ use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
+-use embassy_sync::signal::Signal;
++use embassy_sync::channel::Channel;
+ use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
+ use rmk_types::connection::UsbState;
+ #[cfg(not(feature = "vial"))]
+@@ -44,26 +44,30 @@ use crate::ble_stack::scan::{DONGLE_SCAN_WINDOW, connect, scan_config, start_sca
+ use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
+ use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, wait_for_stack_started};
+ use crate::core_traits::Runnable;
++#[cfg(not(feature = "dongle_usb_slots"))]
++use crate::event::LedIndicatorEvent;
+ use crate::event::{
+-    ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
+-    SubscribableEvent, publish_event,
++    ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, SubscribableEvent,
++    publish_event,
+ };
+ use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
+-use crate::state::{current_led_indicator, current_usb_state, send_hid_report};
++#[cfg(not(feature = "dongle_usb_slots"))]
++use crate::state::{current_led_indicator, send_hid_report};
++use crate::state::current_usb_state;
+ use crate::storage::schema::ProfileInfo;
+ use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
+ 
+-/// The dongle relays exactly one keyboard.
+-const DONGLE_CONNECTIONS_MAX: usize = 1;
++/// How many keyboards one dongle relays at the same time (B-1 multi-device).
++pub const DONGLE_DEVICES: usize = 3;
+ 
+ /// trouble's `CHANNELS` counts only dynamic L2CAP channels (fixed
+ /// signalling/ATT/SMP are free); the dongle only talks GATT, so zero.
+ const DONGLE_L2CAP_CHANNELS_MAX: usize = 0;
+ 
+-/// The trailing `1, 2` are `ADV_SETS` (its default) and `BONDS`: the old bond
+-/// is pruned only after a new pairing succeeds, so replacing the keyboard
+-/// briefly holds two — one slot would lose the new bond on reboot.
+-type DongleBleResources = HostResources<DefaultPacketPool, DONGLE_CONNECTIONS_MAX, DONGLE_L2CAP_CHANNELS_MAX, 1, 2>;
++/// The trailing `1, 4` are `ADV_SETS` (its default) and `BONDS`: one live bond per
++/// keyboard slot plus spare slots for the brief overlap while a new pairing is saved.
++type DongleBleResources =
++    HostResources<DefaultPacketPool, DONGLE_DEVICES, DONGLE_L2CAP_CHANNELS_MAX, 1, { DONGLE_DEVICES + 1 }>;
+ 
+ /// What the 4 covers:
+ /// - the keyboard report service
+@@ -72,59 +76,77 @@ type DongleBleResources = HostResources<DefaultPacketPool, DONGLE_CONNECTIONS_MA
+ /// - the dongle event service
+ type Client<'a, C> = GattClient<'a, C, DefaultPacketPool, 4>;
+ 
+-/// The dongle's only profile, holding the bond of the keyboard it relays.
+-const KEYBOARD_PROFILE: u8 = 0;
+-
+-/// Which keyboard a connection is to. Decides whether the link pairs or
+-/// encrypts, and whether a rejected key means the stored bond is dead.
++/// Which keyboard a connection is to. `slot` is the dongle's bond slot (0..DONGLE_DEVICES).
+ #[derive(Clone, Copy, PartialEq)]
+ enum Peer {
+-    /// The keyboard this dongle already holds a bond for.
+-    Bonded,
+-    /// A keyboard from a pairing window; it replaces that bond.
+-    New,
++    /// The keyboard that `slot` already holds a bond for.
++    Bonded(u8),
++    /// A keyboard from a pairing window; it takes this empty slot.
++    New(u8),
++}
++
++impl Peer {
++    fn slot(self) -> u8 {
++        match self {
++            Peer::Bonded(slot) | Peer::New(slot) => slot,
++        }
++    }
++    fn is_bonded(self) -> bool {
++        matches!(self, Peer::Bonded(_))
++    }
+ }
+ 
+ /// What the scan handler tells [`DongleCentral`]. Inside the BLE runner it has
+ /// no access to bonds or profiles, so it only reports; the dongle task decides.
+ struct ScanHandler {
+-    /// The bonded keyboard's address to watch; [`DongleCentral::run`] updates it
+-    /// whenever it re-reads the bond.
+-    bonded_addr: BlockingMutex<RawMutex, Cell<Option<BdAddr>>>,
+-    /// The most recent keyboard seen seeking a dongle, and its RSSI.
+-    seeking_keyboard: Signal<RawMutex, ((AddrKind, BdAddr), i8)>,
+-    /// The bonded keyboard was seen advertising (anything but seeking). This
+-    /// blocks adopting a replacement; it never triggers a connect.
+-    bonded_seen: Signal<RawMutex, ()>,
+-    /// The bonded keyboard asked for the dongle: a directed advertisement, or
+-    /// seeking again after clearing its bond. Only this triggers a connect.
+-    bonded_asked: Signal<RawMutex, ()>,
++    /// The bonded keyboard address of every slot; the coordinator updates it
++    /// whenever it re-reads the bonds.
++    bonded_addrs: BlockingMutex<RawMutex, Cell<[Option<BdAddr>; DONGLE_DEVICES]>>,
++    /// A keyboard not bonded to any slot, seen seeking a dongle, and its RSSI.
++    seeking_keyboard: Channel<RawMutex, ((AddrKind, BdAddr), i8), 8>,
++    /// Slot of a bonded keyboard seen advertising (anything but seeking).
++    bonded_seen: Channel<RawMutex, u8, 8>,
++    /// Slot of a bonded keyboard asking for the dongle: a directed advertisement,
++    /// or seeking again after clearing its bond. Only this triggers a connect.
++    bonded_asked: Channel<RawMutex, u8, 8>,
+ }
+ 
+ impl ScanHandler {
+     fn new() -> Self {
+         Self {
+-            bonded_addr: BlockingMutex::new(Cell::new(None)),
+-            seeking_keyboard: Signal::new(),
+-            bonded_seen: Signal::new(),
+-            bonded_asked: Signal::new(),
++            bonded_addrs: BlockingMutex::new(Cell::new([None; DONGLE_DEVICES])),
++            seeking_keyboard: Channel::new(),
++            bonded_seen: Channel::new(),
++            bonded_asked: Channel::new(),
+         }
+     }
++    fn set_bonded(&self, addrs: [Option<BdAddr>; DONGLE_DEVICES]) {
++        self.bonded_addrs.lock(|a| a.set(addrs));
++    }
++    fn drain(&self) {
++        while self.seeking_keyboard.try_receive().is_ok() {}
++        while self.bonded_seen.try_receive().is_ok() {}
++        while self.bonded_asked.try_receive().is_ok() {}
++    }
+     fn on_reports<'a>(&self, reports: impl Iterator<Item = (Address, &'a [u8], i8, bool)>) {
+         for (address, data, rssi, directed) in reports {
+-            let bonded = self.bonded_addr.lock(|addr| addr.get()) == Some(address.addr);
++            let bonded_slot = self
++                .bonded_addrs
++                .lock(|addrs| addrs.get().iter().position(|a| *a == Some(address.addr)))
++                .map(|i| i as u8);
+             if Adv::decode(data) == Some(Adv::DongleSeeking) {
+-                debug!("[dongle] seeking keyboard {:?} rssi {}", address.addr, rssi);
+-                self.seeking_keyboard.signal(((address.kind, address.addr), rssi));
+-                // Seeking again means it cleared its bond; the reconnect will re-pair.
+-                if bonded {
+-                    self.bonded_asked.signal(());
++                if let Some(slot) = bonded_slot {
++                    debug!("[dongle] bonded keyboard slot {} seeking again", slot);
++                    let _ = self.bonded_asked.try_send(slot);
++                } else {
++                    debug!("[dongle] seeking keyboard {:?} rssi {}", address.addr, rssi);
++                    let _ = self.seeking_keyboard.try_send(((address.kind, address.addr), rssi));
+                 }
+-            } else if bonded {
+-                self.bonded_seen.signal(());
++            } else if let Some(slot) = bonded_slot {
++                let _ = self.bonded_seen.try_send(slot);
+                 // Directed advertisements are only reported to their target: us.
+                 if directed {
+-                    self.bonded_asked.signal(());
++                    let _ = self.bonded_asked.try_send(slot);
+                 }
+             }
+         }
+@@ -156,6 +178,37 @@ impl EventHandler for ScanHandler {
+     }
+ }
+ 
++/// Mirror every live keyboard bond into the trouble-host stack's bond table.
++fn sync_stack_bonds<C: Controller, P: PacketPool>(stack: &Stack<'_, C, P>, profiles: &ProfileManager<DONGLE_DEVICES>) {
++    let mut desired: [Option<trouble_host::BondInformation>; DONGLE_DEVICES] = [const { None }; DONGLE_DEVICES];
++    for (slot, d) in desired.iter_mut().enumerate() {
++        *d = profiles.bond_info(slot as u8).map(|b| b.info);
++    }
++    // Drop stack bonds no slot wants anymore.
++    while let Some(identity) = stack.with_bond_information(|bonds| {
++        bonds
++            .iter()
++            .find(|b| !desired.iter().flatten().any(|d| d.identity.match_identity(&b.identity)))
++            .map(|b| b.identity)
++    }) {
++        if let Err(e) = stack.remove_bond_information(identity) {
++            debug!("Remove bond info error: {:?}", e);
++            break;
++        }
++    }
++    // Add the ones the stack is missing.
++    for bond in desired.into_iter().flatten() {
++        let present = stack.with_bond_information(|bonds| {
++            bonds.iter().any(|b| b.identity.match_identity(&bond.identity))
++        });
++        if !present
++            && let Err(e) = stack.add_bond_information(bond)
++        {
++            debug!("Add bond info error: {:?}", e);
++        }
++    }
++}
++
+ /// The dongle runnable. It owns and sizes its own BLE stack — the keyboard
+ /// side's [`crate::ble::BleTransport`] is not involved, so one build can carry
+ /// both kinds of binaries. The USB side is a normal [`crate::usb::UsbTransport`]
+@@ -195,20 +248,32 @@ where
+             .build();
+         let stack = &stack;
+         let scan = ScanHandler::new();
+-        let profile_manager = ProfileManager::new().await;
+-        set_stack_bond(stack, profile_manager.bond_info(KEYBOARD_PROFILE).map(|bond| bond.info));
+-        let mut central = DongleCentral {
++        let profile_manager = ProfileManager::<DONGLE_DEVICES>::new().await;
++        sync_stack_bonds(stack, &profile_manager);
++        let central = DongleCentral {
+             stack,
+             scan: &scan,
+             router: self.router,
+             profiles: &profile_manager,
+             state: Cell::new(DongleState::default()),
++            links: Cell::new(0),
+         };
++        // One connection hand-off queue + one "slot finished" queue per slot.
++        let slot_conns: [Channel<RawMutex, (Connection<'_, DefaultPacketPool>, bool), 1>; DONGLE_DEVICES] =
++            core::array::from_fn(|_| Channel::new());
++        let slot_done: Channel<RawMutex, u8, DONGLE_DEVICES> = Channel::new();
+ 
+-        join3(
++        join4(
+             crate::ble_stack::ble_task(stack.runner(), &scan),
+-            central.run(),
++            central.coordinate(&slot_conns, &slot_done),
+             profile_manager.run(),
++            join(
++                join(
++                    central.slot_task(0, &slot_conns[0], &slot_done),
++                    central.slot_task(1, &slot_conns[1], &slot_done),
++                ),
++                central.slot_task(2, &slot_conns[2], &slot_done),
++            ),
+         )
+         .await;
+         unreachable!("Dongle sub-tasks must run forever")
+@@ -221,9 +286,11 @@ struct DongleCentral<'b, 's: 'b, C: Controller + ControllerCmdAsync<LeSetPhy>> {
+     stack: &'b Stack<'s, C, DefaultPacketPool>,
+     scan: &'b ScanHandler,
+     router: &'b DongleRouter,
+-    profiles: &'b ProfileManager<1>,
++    profiles: &'b ProfileManager<DONGLE_DEVICES>,
+     /// The last state published, so a path that ends where it began says nothing.
+     state: Cell<DongleState>,
++    /// How many slots are relaying right now.
++    links: Cell<u8>,
+ }
+ 
+ impl<'b, 's: 'b, C> DongleCentral<'b, 's, C>
+@@ -237,41 +304,97 @@ where
+         }
+     }
+ 
+-    async fn run(&mut self) -> ! {
++    /// One scanner for every slot: picks the next keyboard to connect, connects it,
++    /// and hands the link to that slot's own task. Relaying never blocks scanning
++    /// for the other slots.
++    async fn coordinate(
++        &self,
++        slot_conns: &[Channel<RawMutex, (Connection<'b, DefaultPacketPool>, bool), 1>; DONGLE_DEVICES],
++        slot_done: &Channel<RawMutex, u8, DONGLE_DEVICES>,
++    ) -> ! {
+         wait_for_stack_started().await;
+-
+-        let bonded = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info.identity.addr);
+-        self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
+-        // The only chance to pair while a bond exists: one window at boot, so a
+-        // keyboard the user already set seeking can replace the bonded one.
+-        if bonded.is_some()
+-            && let Some((kind, addr)) = self.run_pairing_window().await
+-            && let Some(conn) = self.connect(Address { kind, addr }).await
+-        {
+-            self.run_connection(conn, Peer::New).await;
+-        }
+-
++        let mut busy: u8 = 0;
+         loop {
+-            let bonded = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info.identity.addr);
+-            self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
+-
+-            if let Some(addr) = bonded {
+-                self.set_state(DongleState::Searching);
+-                // Connect only once the keyboard asks for the dongle; its bare address
+-                // would match its host advertising too. The accept list drops other traffic.
+-                self.scan.bonded_asked.reset();
+-                let session = start_scan(self.stack, DONGLE_SCAN_WINDOW, &[addr]).await;
+-                self.scan.bonded_asked.wait().await;
+-                session.stop().await;
+-                if let Some(conn) = self.connect(addr).await {
+-                    self.run_connection(conn, Peer::Bonded).await;
++            while let Ok(slot) = slot_done.try_receive() {
++                busy &= !(1 << slot);
++            }
++            // Publish the current bond addresses to the scan handler.
++            let mut addrs: [Option<BdAddr>; DONGLE_DEVICES] = [None; DONGLE_DEVICES];
++            for (slot, addr) in addrs.iter_mut().enumerate() {
++                *addr = self.profiles.bond_info(slot as u8).map(|b| b.info.identity.addr.addr);
++            }
++            self.scan.set_bonded(addrs);
++            self.scan.drain();
++            let mut mask = 0u8;
++            for (slot, addr) in addrs.iter().enumerate() {
++                if addr.is_some() {
++                    mask |= 1 << slot;
+                 }
+-            } else if let Some((kind, addr)) = self.run_pairing_window().await
+-                && let Some(conn) = self.connect(Address { kind, addr }).await
++            }
++
++            self.set_state(DongleState::Searching);
++            let session = start_scan(self.stack, DONGLE_SCAN_WINDOW, &[]).await;
++            enum Wake {
++                Asked(u8),
++                Seeker(((AddrKind, BdAddr), i8)),
++            }
++            let wake = match select(
++                async { Wake::Asked(self.scan.bonded_asked.receive().await) },
++                async { Wake::Seeker(self.scan.seeking_keyboard.receive().await) },
++            )
++            .await
+             {
+-                self.run_connection(conn, Peer::New).await;
++                Either::First(wake) | Either::Second(wake) => wake,
++            };
++            // The controller refuses an initiator until the scan is fully stopped.
++            session.stop().await;
++
++            let (address, slot, is_new): (Address, u8, bool) = match wake {
++                Wake::Asked(slot) => {
++                    if busy & (1 << slot) != 0 {
++                        continue;
++                    }
++                    let Some(addr) = addrs[slot as usize] else {
++                        continue;
++                    };
++                    (Address::random(addr.into_inner()), slot, false)
++                }
++                Wake::Seeker(((kind, addr), rssi)) => {
++                    let free = (0..DONGLE_DEVICES as u8)
++                        .find(|s| addrs[*s as usize].is_none() && busy & (1 << s) == 0);
++                    let Some(slot) = free else {
++                        debug!("[dongle] all {} slots busy, ignoring seeking keyboard {:?}", DONGLE_DEVICES, addr);
++                        continue;
++                    };
++                    info!("[dongle] pairing candidate {:?} (rssi {}) -> slot {}", addr, rssi, slot);
++                    (Address { kind, addr }, slot, true)
++                }
++            };
++            info!("[dongle] connecting to {:?} for slot {} (new={})", address.addr, slot, is_new);
++            let connected = self.connect(address).await;
++            if let Some(conn) = connected {
++                match slot_conns[slot as usize].try_send((conn, is_new)) {
++                    Ok(()) => busy |= 1 << slot,
++                    Err(_) => warn!("[dongle] slot {} task busy, dropping connection", slot),
++                }
+             }
+-            Timer::after_millis(500).await;
++            Timer::after_millis(50).await;
++        }
++    }
++
++    /// One slot's connection lifecycle: wait for a link from the coordinator,
++    /// relay it until it ends, then report the slot free.
++    async fn slot_task(
++        &self,
++        slot: u8,
++        rx: &Channel<RawMutex, (Connection<'b, DefaultPacketPool>, bool), 1>,
++        done: &Channel<RawMutex, u8, DONGLE_DEVICES>,
++    ) -> ! {
++        loop {
++            let (conn, is_new) = rx.receive().await;
++            let peer = if is_new { Peer::New(slot) } else { Peer::Bonded(slot) };
++            self.run_connection(conn, peer).await;
++            let _ = done.try_send(slot);
+         }
+     }
+ 
+@@ -291,66 +414,24 @@ where
+                 ..scan_config(DONGLE_SCAN_WINDOW)
+             },
+         };
+-        // If the keyboard is absent the attempt times out; the caller's loop retries.
++        // If the keyboard is absent the attempt times out; the coordinator retries.
+         match with_timeout(Duration::from_secs(15), connect(&mut central, &config)).await {
+-            Ok(Ok(conn)) => Some(conn),
++            Ok(Ok(conn)) => {
++                Some(conn)
++            }
+             Ok(Err(e)) => {
+                 debug!("[dongle] connect error: {:?}", e);
+                 None
+             }
+-            Err(_) => None,
+-        }
+-    }
+-
+-    /// Scan for keyboards seeking a dongle; return the strongest seen within 2s
+-    /// of the first. Whichever shows up first wins: the bonded keyboard ends the
+-    /// window with `None`, while a seeker seen before it was set seeking by the
+-    /// user before the (re)plug — that beats the automatic reconnect.
+-    async fn run_pairing_window(&self) -> Option<(AddrKind, BdAddr)> {
+-        info!("[dongle] pairing window open for {}s", DONGLE_PAIRING_WINDOW_SECS);
+-        self.set_state(DongleState::Pairing);
+-        self.scan.seeking_keyboard.reset();
+-        self.scan.bonded_seen.reset();
+-        let deadline = Instant::now() + Duration::from_secs(DONGLE_PAIRING_WINDOW_SECS as u64);
+-
+-        let pick = async {
+-            let (mut best_addr, mut best_rssi) = self.scan.seeking_keyboard.wait().await;
+-            // Don't wait out the whole window: collect for 2s after the first one.
+-            let gather = Instant::now() + Duration::from_secs(2);
+-            while let Ok((addr, rssi)) = with_deadline(gather, self.scan.seeking_keyboard.wait()).await {
+-                if rssi > best_rssi {
+-                    (best_addr, best_rssi) = (addr, rssi);
+-                }
+-            }
+-            (best_addr, best_rssi)
+-        };
+-
+-        let Ok(session) = with_deadline(deadline, start_scan(self.stack, DONGLE_SCAN_WINDOW, &[])).await else {
+-            info!("[dongle] pairing window closed, the scanner never started");
+-            return None;
+-        };
+-        let found = match with_deadline(deadline, select(pick, self.scan.bonded_seen.wait())).await {
+-            Ok(Either::First((addr, rssi))) => {
+-                info!("[dongle] pairing candidate {:?} (rssi {})", addr.1, rssi);
+-                Some(addr)
+-            }
+-            Ok(Either::Second(())) => {
+-                debug!("[dongle] bonded keyboard is alive, closing the pairing window");
+-                None
+-            }
+             Err(_) => {
+-                info!("[dongle] pairing window closed, no keyboard found");
+                 None
+             }
+-        };
+-        // The connect that follows fails unless the controller has fully stopped scanning.
+-        session.stop().await;
+-        found
++        }
+     }
+ 
+     /// One connection from start to end: secure it, relay over it, and release
+     /// everything still held on the host when it drops.
+-    async fn run_connection(&mut self, conn: Connection<'b, DefaultPacketPool>, peer: Peer) {
++    async fn run_connection(&self, conn: Connection<'b, DefaultPacketPool>, peer: Peer) {
+         if !self.secure_connection(&conn, peer).await {
+             info!("[dongle] securing failed");
+         } else if let Ok(client) = Client::new(self.stack, &conn).await {
+@@ -363,13 +444,10 @@ where
+                     #[cfg(not(feature = "vial"))]
+                     &conn,
+                     &client,
++                    peer.slot(),
+                 ),
+             )
+             .await;
+-
+-            self.router.link_down();
+-            release_held_keys().await;
+-            info!("[dongle] disconnected");
+         }
+         conn.disconnect();
+     }
+@@ -387,14 +465,23 @@ where
      }
  
      async fn accept_conn_params(&self, req: ConnectionParamsRequest) {
@@ -172,6 +766,455 @@ index ce10c61f..cc0d0c2e 100644
              debug!("[dongle] conn param accept error: {:?}", e);
          }
      }
+ 
+     /// Pair (a new keyboard) or encrypt (the bonded one), then wait for the link
+     /// to report it is secure.
+-    async fn secure_connection(&mut self, conn: &Connection<'_, DefaultPacketPool>, peer: Peer) -> bool {
++    async fn secure_connection(&self, conn: &Connection<'_, DefaultPacketPool>, peer: Peer) -> bool {
+         // Both sides must be bondable, or neither side gets the bond data and the
+         // keyboard would re-pair on every reconnect. Must come before `request_security`.
+         if let Err(e) = conn.set_bondable(true) {
+@@ -410,32 +497,40 @@ where
+                 // Save the new bond — also when the bonded keyboard cleared its side
+                 // and re-paired, otherwise we keep an old key nothing accepts anymore.
+                 Ok(ConnectionEvent::PairingComplete { bond: Some(bond), .. }) => {
+-                    set_stack_bond(self.stack, Some(bond.clone()));
++                    let slot = peer.slot();
+                     self.profiles.set_bond(ProfileInfo {
+-                        profile: KEYBOARD_PROFILE,
++                        profile: slot,
+                         removed: false,
+                         info: bond,
+                         cccd_table: heapless::Vec::new(),
+                     });
++                    sync_stack_bonds(self.stack, self.profiles);
++                    info!("[dongle] slot {} paired", slot);
++                    return true;
++                }
++                Ok(ConnectionEvent::Encrypted { .. } | ConnectionEvent::PairingComplete { .. }) => {
+                     return true;
+                 }
+-                Ok(ConnectionEvent::Encrypted { .. } | ConnectionEvent::PairingComplete { .. }) => return true,
+                 Ok(ConnectionEvent::PairingFailed(e)) => {
+                     warn!("[dongle] pairing failed: {:?}", e);
+-                    if peer == Peer::Bonded {
+-                        self.profiles.clear_bond(KEYBOARD_PROFILE);
+-                        set_stack_bond(self.stack, None);
++                    if peer.is_bonded() {
++                        self.profiles.clear_bond(peer.slot());
++                        sync_stack_bonds(self.stack, self.profiles);
+                     }
+                     return false;
+                 }
+                 // A keyboard that cleared its side rejects our key at the link layer,
+                 // so the rejection arrives here, not as `PairingFailed`. The stored
+                 // key is dead either way: drop it, and the next loop opens a pairing window.
++                // The controller reports the rejection as AUTHENTICATION_FAILURE or
++                // PIN_OR_KEY_MISSING depending on which side notices first (Toykit: both).
+                 Ok(ConnectionEvent::Disconnected { reason }) => {
+-                    if peer == Peer::Bonded && reason == Status::AUTHENTICATION_FAILURE {
+-                        warn!("[dongle] bonded keyboard refused our key, dropping the bond");
+-                        self.profiles.clear_bond(KEYBOARD_PROFILE);
+-                        set_stack_bond(self.stack, None);
++                    if peer.is_bonded()
++                        && matches!(reason, Status::AUTHENTICATION_FAILURE | Status::PIN_OR_KEY_MISSING)
++                    {
++                        warn!("[dongle] bonded keyboard refused our key, dropping slot {} bond", peer.slot());
++                        self.profiles.clear_bond(peer.slot());
++                        sync_stack_bonds(self.stack, self.profiles);
+                     }
+                     return false;
+                 }
+@@ -453,23 +548,41 @@ where
+         &self,
+         #[cfg(not(feature = "vial"))] conn: &Connection<'_, DefaultPacketPool>,
+         client: &Client<'_, C>,
++        slot: u8,
+     ) -> Option<()> {
+         let chars = KeyboardCharacteristics::discover(client).await?;
+         chars.subscribe(client).await?;
+         // One catch-all listener for every subscription — one queue, routed by handle.
+         let mut listener = client.listen_all().ok()?;
+ 
+-        self.router.link_up();
++        let links = self.links.get() + 1;
++        self.links.set(links);
++        if links == 1 {
++            self.router.link_up();
++        }
+         self.set_state(DongleState::Connected);
+-        info!("[dongle] relaying");
++        info!("[dongle] relaying slot {} ({} link(s) up)", slot, links);
+         self.relay(
+             #[cfg(not(feature = "vial"))]
+             conn,
+             client,
+             &mut listener,
+             &chars,
++            slot,
+         )
+         .await;
++        // The keyboard may have been holding keys when the link dropped: release
++        // them on this slot's own HID interface so nothing stays stuck down.
++        #[cfg(feature = "dongle_usb_slots")]
++        crate::state::send_hid_report_slot(slot as usize, Report::KeyboardReport(KeyboardReport::default())).await;
++        let links = self.links.get().saturating_sub(1);
++        self.links.set(links);
++        if links == 0 {
++            self.router.link_down();
++            release_held_keys().await;
++            self.set_state(DongleState::Searching);
++            info!("[dongle] disconnected");
++        }
+         Some(())
+     }
+ 
+@@ -482,6 +595,7 @@ where
+         client: &Client<'_, C>,
+         listener: &mut NotificationListener<'_, NOTIF_MTU>,
+         chars: &KeyboardCharacteristics,
++        slot: u8,
+     ) {
+         // Largest single write to the Rynk characteristic: ATT MTU minus the
+         // 3-byte write header. Vial reports are 32 bytes and are sent whole.
+@@ -540,6 +654,9 @@ where
+                         Err(_) => warn!("[dongle] undecodable event notify dropped"),
+                     }
+                 } else if let Some(report) = chars.report(handle, data) {
++                    #[cfg(feature = "dongle_usb_slots")]
++                    crate::state::send_hid_report_slot(slot as usize, report).await;
++                    #[cfg(not(feature = "dongle_usb_slots"))]
+                     send_hid_report(report).await;
+                 }
+             }
+@@ -566,19 +683,41 @@ where
+         };
+ 
+         let led_to_keyboard = async {
+-            let mut led_events = LedIndicatorEvent::subscriber();
+-            let mut bits = current_led_indicator().into_bits();
+-            let mut last_sent = None;
+-            loop {
+-                if last_sent != Some(bits)
+-                    && client
+-                        .write_characteristic_without_response(&chars.keyboard_output, &[bits])
+-                        .await
+-                        .is_ok()
+-                {
+-                    last_sent = Some(bits);
++            // Per-slot interfaces: each slot has its own host LED state, woken by
++            // its interface's OUT reports (slot 0 via `set_host_led_indicator`).
++            #[cfg(feature = "dongle_usb_slots")]
++            {
++                let mut last_sent = None;
++                loop {
++                    let bits = crate::state::dongle_led_bits(slot as usize);
++                    if last_sent != Some(bits)
++                        && client
++                            .write_characteristic_without_response(&chars.keyboard_output, &[bits])
++                            .await
++                            .is_ok()
++                    {
++                        last_sent = Some(bits);
++                    }
++                    crate::state::wait_dongle_led_change(slot as usize).await;
++                }
++            }
++            #[cfg(not(feature = "dongle_usb_slots"))]
++            {
++                let _ = slot;
++                let mut led_events = LedIndicatorEvent::subscriber();
++                let mut bits = current_led_indicator().into_bits();
++                let mut last_sent = None;
++                loop {
++                    if last_sent != Some(bits)
++                        && client
++                            .write_characteristic_without_response(&chars.keyboard_output, &[bits])
++                            .await
++                            .is_ok()
++                    {
++                        last_sent = Some(bits);
++                    }
++                    bits = led_events.next_event().await.0.into_bits();
+                 }
+-                bits = led_events.next_event().await.0.into_bits();
+             }
+         };
+ 
+@@ -849,18 +988,29 @@ impl ReportCharacteristics {
+ /// Release whatever the keyboard was holding when the link dropped, so nothing
+ /// stays stuck down on the host.
+ async fn release_held_keys() {
+-    for report in [
+-        Report::KeyboardReport(KeyboardReport::default()),
+-        Report::MouseReport(MouseReport {
+-            buttons: 0,
+-            x: 0,
+-            y: 0,
+-            wheel: 0,
+-            pan: 0,
+-        }),
+-        Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
+-        Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
+-    ] {
++    let all_up = || {
++        [
++            Report::KeyboardReport(KeyboardReport::default()),
++            Report::MouseReport(MouseReport {
++                buttons: 0,
++                x: 0,
++                y: 0,
++                wheel: 0,
++                pan: 0,
++            }),
++            Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
++            Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
++        ]
++    };
++    // With per-slot interfaces every slot's interface must release its own keys.
++    #[cfg(feature = "dongle_usb_slots")]
++    for slot in 0..DONGLE_DEVICES {
++        for report in all_up() {
++            crate::state::send_hid_report_slot(slot, report).await;
++        }
++    }
++    #[cfg(not(feature = "dongle_usb_slots"))]
++    for report in all_up() {
+         send_hid_report(report).await;
+     }
+ }
+diff --git a/rmk/src/dongle/vial_router.rs b/rmk/src/dongle/vial_router.rs
+index fd24e7ca..7975a5e5 100644
+--- a/rmk/src/dongle/vial_router.rs
++++ b/rmk/src/dongle/vial_router.rs
+@@ -1,19 +1,27 @@
+ //! The dongle's USB session for a Vial keyboard: a 32-byte report relay.
+ //!
+ //! Vial is strict request/response with no framing, so whole reports cross 1:1
+-//! in both directions. The relay reads nothing but the first byte — and only to
+-//! echo the request back as `Unhandled` when there is no keyboard to ask.
++//! in both directions. The relay never invents a reply: a request with no
++//! keyboard link behind it is dropped so the host keeps retrying and finally
++//! reports the keyboard as unreachable, instead of feeding a synthetic reply to
++//! the host's keyboard-definition decoder (which only surfaces as an LZMAError).
+ 
+ use core::sync::atomic::{AtomicBool, Ordering};
+ 
+ use embassy_futures::select::{Either, select};
+ use embassy_sync::channel::Channel;
+ use embassy_sync::signal::Signal;
++use embassy_time::{Duration, with_timeout};
+ use embedded_io_async::{Read, Write};
+-use rmk_types::protocol::vial::{VIAL_EP_SIZE, ViaCommand};
++use rmk_types::protocol::vial::VIAL_EP_SIZE;
+ 
+ use crate::RawMutex;
+ 
++/// How long one request waits for the keyboard link to come up before it is
++/// dropped. Kept well inside Vial's 500 ms read timeout: a request that is
++/// forwarded near the end of the wait must still have its reply read in time.
++const LINK_WAIT: Duration = Duration::from_millis(300);
++
+ /// One Vial request or reply, always exactly one HID report.
+ pub(super) type VialReport = [u8; VIAL_EP_SIZE];
+ 
+@@ -30,6 +38,8 @@ pub struct DongleRouter {
+     pub(super) to_host: Channel<RawMutex, VialReport, 4>,
+     /// The dongle task has a keyboard connected and is draining `to_keyboard`.
+     link_connected: AtomicBool,
++    /// Signalled by `link_up`: wakes a request that is waiting for a keyboard.
++    link_up_sig: Signal<RawMutex, ()>,
+     /// Raised when a link stops relaying: only a live link drains `to_keyboard`,
+     /// so a waiting [`Self::forward_report`] has to give up.
+     link_dropped: Signal<RawMutex, ()>,
+@@ -41,6 +51,7 @@ impl DongleRouter {
+             to_keyboard: Channel::new(),
+             to_host: Channel::new(),
+             link_connected: AtomicBool::new(false),
++            link_up_sig: Signal::new(),
+             link_dropped: Signal::new(),
+         }
+     }
+@@ -56,16 +67,35 @@ impl DongleRouter {
+         self.link_dropped.reset();
+         self.to_keyboard.clear();
+         self.link_connected.store(true, Ordering::Relaxed);
++        self.link_up_sig.signal(());
+     }
+ 
+     /// Called by the dongle task when the link drops: fail waiting forwards and
+     /// drop the queue, so a keyboard connecting later can't replay a stale request.
+     pub(super) fn link_down(&self) {
+         self.link_connected.store(false, Ordering::Relaxed);
++        self.link_up_sig.reset();
+         self.link_dropped.signal(());
+         self.to_keyboard.clear();
+     }
+ 
++    /// Wait up to [`LINK_WAIT`] for a keyboard link. `true` when requests can be forwarded.
++    async fn wait_for_link(&self) -> bool {
++        if self.link_connected.load(Ordering::Relaxed) {
++            return true;
++        }
++        let _ = with_timeout(LINK_WAIT, async {
++            loop {
++                self.link_up_sig.wait().await;
++                if self.link_connected.load(Ordering::Relaxed) {
++                    break;
++                }
++            }
++        })
++        .await;
++        self.link_connected.load(Ordering::Relaxed)
++    }
++
+     pub async fn run_session<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+         self.to_host.clear();
+         self.to_keyboard.clear();
+@@ -80,6 +110,11 @@ impl DongleRouter {
+             if rx.read_exact(&mut report).await.is_err() {
+                 return;
+             }
++            // Vial is strictly turn-by-turn: a reply still sitting here when the next
++            // request arrives belongs to a request the host already gave up on (its read
++            // timed out) and was answered again by a retry. Keeping it would shift every
++            // later reply by one report, which the host decodes as a broken definition.
++            self.to_host.clear();
+             self.forward_report(report).await;
+         }
+     }
+@@ -93,21 +128,22 @@ impl DongleRouter {
+         }
+     }
+ 
+-    /// Hand one request to the keyboard, or answer it here if there is no
+-    /// keyboard to hand it to.
+-    async fn forward_report(&self, mut report: VialReport) {
++    /// Hand one request to the keyboard. A request with no keyboard link behind
++    /// it is dropped without a reply: Vial parses every reply as protocol data,
++    /// so a synthetic answer (`Unhandled` echo, zeros, …) would end up in the
++    /// host's keyboard-definition decoder as a corrupt LZMA payload. Dropping it
++    /// leaves the host retrying, and it finally reports the keyboard as
++    /// unreachable — the truthful outcome while there is no keyboard to edit.
++    async fn forward_report(&self, report: VialReport) {
++        if !self.wait_for_link().await {
++            warn!("[dongle] no keyboard link, Vial request dropped");
++            return;
++        }
+         // `link_dropped` is polled first so it wins the tie when the link dies mid-wait.
+-        if self.link_connected.load(Ordering::Relaxed)
+-            && let Either::Second(()) = select(self.link_dropped.wait(), self.to_keyboard.send(report)).await
+-        {
++        if let Either::Second(()) = select(self.link_dropped.wait(), self.to_keyboard.send(report)).await {
+             return;
+         }
+-
+-        // Queueing it would strand it — nothing drains the queue while the keyboard
+-        // is away — and the host has no timeout of its own, so answer it here with
+-        // the protocol's unknown-command echo.
+-        report[0] = ViaCommand::Unhandled as u8;
+-        self.to_host.send(report).await;
++        warn!("[dongle] keyboard link dropped, Vial request dropped");
+     }
+ }
+ 
+@@ -186,7 +222,7 @@ mod tests {
+     fn request(cmd: u8) -> VialReport {
+         let mut report = [0u8; VIAL_EP_SIZE];
+         report[0] = cmd;
+-        report[1] = 0xAB; // marker: replies must echo the request's tail
++        report[1] = 0xAB; // marker byte: forwarded requests must stay byte-identical
+         report
+     }
+ 
+@@ -210,23 +246,41 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn an_absent_keyboard_answers_the_unhandled_echo() {
++    fn an_absent_keyboard_gets_no_reply() {
+         let router = DongleRouter::new();
+-        // Idle reads let the host-transport task drain the queued answer before
+-        // EOF ends the session.
+-        let captured = run(&router, VecDeque::from([request(0x01).to_vec()]), 2);
++        // Idle reads let the host-transport task run before EOF ends the session.
++        let captured = run(&router, VecDeque::from([request(0x01).to_vec()]), 4);
+ 
+-        assert_eq!(captured.len(), VIAL_EP_SIZE, "exactly one reply");
+-        assert_eq!(captured[0], ViaCommand::Unhandled as u8);
+-        assert_eq!(&captured[1..], &request(0x01)[1..], "the request's tail is echoed");
++        assert!(captured.is_empty(), "no keyboard means no reply, never a synthetic one");
++        assert!(
++            router.to_host.try_receive().is_err(),
++            "nothing queued for the host"
++        );
+         assert!(
+             router.to_keyboard.try_receive().is_err(),
+-            "and nothing is parked for later"
++            "and nothing is parked for a keyboard that connects later"
+         );
+     }
+ 
+     #[test]
+-    fn a_forward_waiting_on_a_dying_link_answers_instead_of_replaying() {
++    fn a_request_waiting_for_a_late_link_is_forwarded() {
++        let router = DongleRouter::new();
++        block_on(join(router.forward_report(request(0x03)), async {
++            yield_now().await;
++            // The keyboard shows up while the request is still waiting.
++            router.link_up();
++        }));
++
++        let forwarded = router
++            .to_keyboard
++            .try_receive()
++            .expect("the waiting request reaches the keyboard that just connected");
++        assert_eq!(forwarded, request(0x03));
++        assert!(router.to_host.try_receive().is_err(), "no local reply");
++    }
++
++    #[test]
++    fn a_forward_waiting_on_a_dying_link_is_dropped_without_a_reply() {
+         let router = DongleRouter::new();
+         router.link_up();
+         // Occupy the single slot so the forward has to wait for room.
+@@ -238,12 +292,9 @@ mod tests {
+             router.link_down();
+         }));
+ 
+-        let reply = router.to_host.try_receive().expect("a reply is queued");
+-        assert_eq!(reply[0], ViaCommand::Unhandled as u8);
+-        assert_eq!(
+-            &reply[1..],
+-            &request(0x02)[1..],
+-            "seqless protocol: the echo is the match"
++        assert!(
++            router.to_host.try_receive().is_err(),
++            "a dropped request is not answered with a synthetic reply"
+         );
+         assert!(
+             router.to_keyboard.try_receive().is_err(),
+diff --git a/rmk/src/keyboard/user_action.rs b/rmk/src/keyboard/user_action.rs
+index e6f26187..c0366d27 100644
+--- a/rmk/src/keyboard/user_action.rs
++++ b/rmk/src/keyboard/user_action.rs
+@@ -69,6 +69,16 @@ impl Keyboard<'_> {
+                         crate::storage::store_unchecked(crate::storage::schema::StorageItem::ConnectionType(new)).await;
+                     }
+                 }
++                // Toykit: dedicated "2.4G Clear" key = User(NUM_BLE_PROFILES + 8) (User11 with 3 BLE hosts).
++                // Tap = clear only the dongle slot's bond (disconnecting a live dongle link);
++                // the BLE host bonds are untouched. If the dongle slot is the selected profile,
++                // the keyboard starts seeking a new dongle and, with none found in time,
++                // falls back to the last BLE host profile.
++                #[cfg(feature = "dongle")]
++                if id == NUM_BLE_PROFILES as u8 + 8 {
++                    info!("Clear dongle bond (2.4G clear key)");
++                    profile_action = Some(BleProfileAction::ClearBond(Some(crate::channel::DONGLE_PROFILE)));
++                }
+             }
+             if let Some(action) = profile_action {
+                 BLE_PROFILE_CHANNEL.send(action).await;
 diff --git a/rmk/src/keymap/storage.rs b/rmk/src/keymap/storage.rs
 index 42a3c3b6..58ae6699 100644
 --- a/rmk/src/keymap/storage.rs
@@ -252,47 +1295,288 @@ index 42a3c3b6..58ae6699 100644
      }
  
      /// Overwrite every item the layout owns with the compiled-in defaults, so a value a host
-
-diff --git a/rmk-config/src/resolved/build_constants.rs b/rmk-config/src/resolved/build_constants.rs
---- a/rmk-config/src/resolved/build_constants.rs
-+++ b/rmk-config/src/resolved/build_constants.rs
-@@ -146,7 +146,14 @@
-         let ble = self.ble.clone().unwrap_or_default();
-         let ble_profile_name_suffix = ble.profile_name_suffix;
-         let num_host_links = if active_features.contains(&"_ble") {
--            if ble_profile_name_suffix && !active_features.contains(&"_ext_adv") {
-+            // Toykit tri-mode: the USB dongle receiver crate compiles against the same
-+            // keyboard.toml (shared compile-time constants) but deliberately does NOT enable
-+            // ext_adv (it only scans with legacy PDUs). The suffixed advertising names are
-+            // produced by the keyboard central (left half), which does enable ext_adv.
-+            if ble_profile_name_suffix
-+                && !active_features.contains(&"_ext_adv")
-+                && !active_features.contains(&"dongle")
-+            {
-                 return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
-             }
-             let links = ble.max_connections.unwrap_or(1);
-
-diff --git a/rmk/src/ble/dongle_event.rs b/rmk/src/ble/dongle_event.rs
---- a/rmk/src/ble/dongle_event.rs
-+++ b/rmk/src/ble/dongle_event.rs
-@@ -31,6 +31,19 @@
-     let mut peripheral_battery = PeripheralBatteryEvent::subscriber();
+diff --git a/rmk/src/state.rs b/rmk/src/state.rs
+index 56629f3c..d7639539 100644
+--- a/rmk/src/state.rs
++++ b/rmk/src/state.rs
+@@ -7,6 +7,8 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+ use core::task::Poll;
  
-     let queue_events = async {
-+        // Toykit tri-mode: `BatteryStatusEvent` / `PeripheralBatteryEvent` are only published when the
-+        // level *changes*, so a freshly connected dongle would show `--` until the next change.
-+        // Push the cached battery snapshot once when the dongle link comes up.
-+        let _ = queue.try_send(DongleEvent::Battery(BatteryStatusEvent::from(
-+            crate::input_device::battery::current_battery_status(),
-+        )));
-+        #[cfg(feature = "split")]
-+        if let Some(status) = crate::state::current_peripheral_battery_status(0) {
-+            let _ = queue.try_send(DongleEvent::PeripheralBattery(PeripheralBatteryEvent {
-+                id: 0,
-+                state: BatteryStatusEvent(status),
-+            }));
+ use embassy_sync::blocking_mutex::Mutex;
++#[cfg(feature = "dongle_usb_slots")]
++use embassy_sync::signal::Signal;
+ #[cfg(feature = "_ble")]
+ use embassy_sync::watch::Watch;
+ #[cfg(feature = "split")]
+@@ -201,9 +203,67 @@ pub(crate) fn set_host_led_indicator(kind: ConnectionType, indicator: LedIndicat
+     if active_transport() == Some(kind) {
+         LOCK_LED_STATES.store(indicator.into_bits(), Ordering::Relaxed);
+         publish_event(LedIndicatorEvent::new(indicator));
++        // The dongle's primary (slot 0) keyboard interface also wakes its relay task.
++        #[cfg(feature = "dongle_usb_slots")]
++        if kind == ConnectionType::Usb {
++            DONGLE_LED_SIGNALS[0].signal(());
 +        }
++    }
++}
++
++/// Per-slot LED state of the dongle's extra keyboard interfaces (slots 1..3;
++/// slot 0 stays in [`LOCK_LED_STATES`], fed by the primary interface's handler).
++#[cfg(feature = "dongle_usb_slots")]
++static DONGLE_LED_STATES: [AtomicU8; crate::dongle::DONGLE_DEVICES] =
++    [AtomicU8::new(0), AtomicU8::new(0), AtomicU8::new(0)];
++
++/// Wake-up for each dongle slot's relay task, signalled when the host changes
++/// that slot interface's LED state.
++#[cfg(feature = "dongle_usb_slots")]
++static DONGLE_LED_SIGNALS: [Signal<RawMutex, ()>; crate::dongle::DONGLE_DEVICES] =
++    [Signal::new(), Signal::new(), Signal::new()];
++
++/// Record the LED state the host sent to the dongle keyboard interface of `slot` (>= 1).
++#[cfg(feature = "dongle_usb_slots")]
++pub(crate) fn set_dongle_led_indicator(slot: usize, indicator: LedIndicator) {
++    let Some(cell) = DONGLE_LED_STATES.get(slot) else {
++        return;
++    };
++    cell.store(indicator.into_bits(), Ordering::Relaxed);
++    if let Some(sig) = DONGLE_LED_SIGNALS.get(slot) {
++        sig.signal(());
++    }
++}
++
++/// Current LED bits of dongle slot `slot` (slot 0 = the primary interface's `LOCK_LED_STATES`).
++#[cfg(feature = "dongle_usb_slots")]
++pub(crate) fn dongle_led_bits(slot: usize) -> u8 {
++    if slot == 0 {
++        LOCK_LED_STATES.load(Ordering::Relaxed)
++    } else {
++        DONGLE_LED_STATES.get(slot).map(|c| c.load(Ordering::Relaxed)).unwrap_or(0)
++    }
++}
++
++/// Wait until the host changes the LED state of dongle slot `slot`.
++#[cfg(feature = "dongle_usb_slots")]
++pub(crate) async fn wait_dongle_led_change(slot: usize) {
++    if let Some(sig) = DONGLE_LED_SIGNALS.get(slot) {
++        sig.wait().await
+     }
+ }
+ 
++/// Send a report out of the dongle's keyboard HID interface for `slot`
++/// (B-1 multi-keyboard). A stalled host drops the report after a short wait
++/// instead of blocking the BLE relay that produced it.
++#[cfg(feature = "dongle_usb_slots")]
++pub(crate) async fn send_hid_report_slot(slot: usize, report: Report) {
++    let Some(ch) = crate::channel::DONGLE_REPORT_CHANNELS.get(slot) else {
++        return;
++    };
++    let _ = embassy_time::with_timeout(embassy_time::Duration::from_millis(100), ch.send(report)).await;
++}
++
+ pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>(
+     reader: &mut R,
+     kind: ConnectionType,
+diff --git a/rmk/src/usb/mod.rs b/rmk/src/usb/mod.rs
+index 8aea667e..ab794c6c 100644
+--- a/rmk/src/usb/mod.rs
++++ b/rmk/src/usb/mod.rs
+@@ -97,6 +97,11 @@ pub(crate) struct UsbKeyboardWriter<'a, 'd, D: Driver<'d>> {
+ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
+     pub(crate) async fn run_writer(&mut self) -> ! {
          loop {
-             let next_peripheral_battery = async {
-                 #[cfg(feature = "split")]
++            // With the dongle's per-slot HID interfaces the primary keyboard
++            // interface is slot 0 and is fed by its own channel.
++            #[cfg(feature = "dongle_usb_slots")]
++            let report = crate::channel::DONGLE_REPORT_CHANNELS[0].receive().await;
++            #[cfg(not(feature = "dongle_usb_slots"))]
+             let report = USB_REPORT_CHANNEL.receive().await;
+ 
+             match current_usb_state() {
+@@ -196,6 +201,63 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
+     }
+ }
+ 
++/// Writer loop for one of the dongle's extra keyboard HID interfaces (slot >= 1):
++/// drains that slot's report channel. Non-keyboard reports have no endpoint on
++/// the extra interfaces and are dropped.
++#[cfg(feature = "dongle_usb_slots")]
++async fn run_slot_writer<D: Driver<'static>>(slot: usize, writer: &mut HidWriter<'static, D, 8>) -> ! {
++    loop {
++        let report = crate::channel::DONGLE_REPORT_CHANNELS[slot].receive().await;
++        match current_usb_state() {
++            UsbState::Configured => (),
++            UsbState::Suspended => {
++                USB_REMOTE_WAKEUP.signal(());
++                continue;
++            }
++            UsbState::Enabled | UsbState::Disabled => continue,
++        }
++        let Report::KeyboardReport(keyboard_report) = &report else {
++            continue;
++        };
++        let mut buf = [0u8; 8];
++        let Ok(n) = keyboard_report.serialize(&mut buf) else {
++            continue;
++        };
++        if let Err(e) = writer.write(&buf[..n]).await {
++            error!("Failed to send slot {} keyboard report: {:?}", slot, e);
++        }
++    }
++}
++
++/// Request handler of a dongle extra keyboard interface (slot >= 1): records
++/// the host's LED OUT report for that slot. The report is the 8-byte boot
++/// keyboard layout, so like the primary interface the protocol setting only
++/// changes what GET_PROTOCOL answers.
++#[cfg(feature = "dongle_usb_slots")]
++pub(crate) struct DongleSlotRequestHandler {
++    pub(crate) slot: usize,
++}
++
++#[cfg(feature = "dongle_usb_slots")]
++impl RequestHandler for DongleSlotRequestHandler {
++    fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
++        if let (ReportId::Out(0), [bits]) = (id, data) {
++            crate::state::set_dongle_led_indicator(self.slot, LedIndicator::from_bits(*bits));
++            OutResponse::Accepted
++        } else {
++            OutResponse::Rejected
++        }
++    }
++
++    fn get_protocol(&self) -> HidProtocolMode {
++        HidProtocolMode::Report
++    }
++
++    fn set_protocol(&mut self, _protocol: HidProtocolMode) -> OutResponse {
++        OutResponse::Accepted
++    }
++}
++
+ /// bRequest value Windows sends to fetch the MS OS 2.0 descriptor set.
+ pub(crate) const MSOS_VENDOR_CODE: u8 = 0x52;
+ 
+@@ -203,7 +265,10 @@ pub(crate) const MSOS_VENDOR_CODE: u8 = 0x52;
+ const COMPOSITE_WRITE_SIZE: usize = 1 + MOUSE_REPORT_SIZE;
+ 
+ /// Extra interfaces (usb_log, steno, dfu, rynk) overflow the 128-byte buffer.
+-const DEFAULT_CONFIG_DESC_SIZE: usize = if cfg!(any(
++const DEFAULT_CONFIG_DESC_SIZE: usize = if cfg!(feature = "dongle_usb_slots") {
++    // The two extra boot-keyboard HID interfaces add ~100 bytes of descriptor.
++    512
++} else if cfg!(any(
+     feature = "usb_log",
+     feature = "steno",
+     feature = "_dfu",
+@@ -292,6 +357,9 @@ pub struct UsbTransport<'a, D: Driver<'static>, S = ()> {
+     device: UsbDevice<'static, D>,
+     keyboard_reader: HidReader<'static, D, 1>,
+     keyboard_writer: HidWriter<'static, D, 8>,
++    /// Extra keyboard HID interfaces of the dongle: slots 1.. (slot 0 is `keyboard_writer`).
++    #[cfg(feature = "dongle_usb_slots")]
++    keyboard_slot_writers: [HidWriter<'static, D, 8>; crate::dongle::DONGLE_DEVICES - 1],
+     other_writer: HidWriter<'static, D, COMPOSITE_WRITE_SIZE>,
+     #[cfg(feature = "steno")]
+     steno_writer: HidWriter<'static, D, 9>,
+@@ -359,6 +427,8 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
+ pub struct UsbTransportBuilder<D: Driver<'static>> {
+     builder: Builder<'static, D>,
+     keyboard_rw: HidReaderWriter<'static, D, 1, 8>,
++    #[cfg(feature = "dongle_usb_slots")]
++    keyboard_slot_writers: [HidWriter<'static, D, 8>; crate::dongle::DONGLE_DEVICES - 1],
+     other_writer: HidWriter<'static, D, COMPOSITE_WRITE_SIZE>,
+     #[cfg(feature = "steno")]
+     steno_writer: HidWriter<'static, D, 9>,
+@@ -396,6 +466,32 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
+             ::embassy_usb::class::hid::HidSubclass::Boot,
+             ::embassy_usb::class::hid::HidBootProtocol::Keyboard
+         );
++        // B-1 multi-keyboard: one boot-keyboard HID interface per extra dongle slot,
++        // each with its own request handler so the host's LED reports stay per slot.
++        #[cfg(feature = "dongle_usb_slots")]
++        let keyboard_slot_writers = {
++            use embassy_usb::class::hid::device::{Config as HidConfig, State as HidState};
++            use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
++            use usbd_hid::descriptor::SerializedDescriptor;
++            static SLOT_STATES: [StaticCell<HidState>; crate::dongle::DONGLE_DEVICES - 1] =
++                [StaticCell::new(), StaticCell::new()];
++            static SLOT_HANDLERS: [StaticCell<DongleSlotRequestHandler>; crate::dongle::DONGLE_DEVICES - 1] =
++                [StaticCell::new(), StaticCell::new()];
++            core::array::from_fn(|i| {
++                let slot = i + 1;
++                let hid_config = HidConfig {
++                    report_descriptor: KeyboardReport::desc(),
++                    request_handler: Some(SLOT_HANDLERS[i].init(DongleSlotRequestHandler { slot })),
++                    poll_ms: 1,
++                    max_packet_size: 8,
++                    hid_subclass: HidSubclass::Boot,
++                    hid_boot_protocol: HidBootProtocol::Keyboard,
++                    #[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
++                    interface_name: None,
++                };
++                HidWriter::<_, 8>::new(&mut builder, SLOT_STATES[i].init(HidState::new()), hid_config)
++            })
++        };
+         let other_writer = add_usb_writer!(&mut builder, CompositeReport, COMPOSITE_WRITE_SIZE, 16);
+         #[cfg(feature = "steno")]
+         let steno_writer = add_usb_writer!(&mut builder, StenoReport, 9, 16);
+@@ -419,6 +515,8 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
+         Self {
+             builder,
+             keyboard_rw,
++            #[cfg(feature = "dongle_usb_slots")]
++            keyboard_slot_writers,
+             other_writer,
+             #[cfg(feature = "steno")]
+             steno_writer,
+@@ -444,6 +542,8 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
+             device: self.builder.build(),
+             keyboard_reader,
+             keyboard_writer,
++            #[cfg(feature = "dongle_usb_slots")]
++            keyboard_slot_writers: self.keyboard_slot_writers,
+             other_writer: self.other_writer,
+             #[cfg(feature = "steno")]
+             steno_writer: self.steno_writer,
+@@ -484,6 +584,8 @@ impl<'a, D: Driver<'static>, S> UsbTransport<'a, D, S> {
+             device: self.device,
+             keyboard_reader: self.keyboard_reader,
+             keyboard_writer: self.keyboard_writer,
++            #[cfg(feature = "dongle_usb_slots")]
++            keyboard_slot_writers: self.keyboard_slot_writers,
+             other_writer: self.other_writer,
+             #[cfg(feature = "steno")]
+             steno_writer: self.steno_writer,
+@@ -504,6 +606,8 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
+             device,
+             keyboard_reader,
+             keyboard_writer,
++            #[cfg(feature = "dongle_usb_slots")]
++            keyboard_slot_writers,
+             other_writer,
+             #[cfg(feature = "steno")]
+             steno_writer,
+@@ -537,7 +641,22 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
+             #[cfg(feature = "steno")]
+             steno_writer,
+         };
+-        let writer_task = writer.run_writer();
++        let writer_task = async {
++            #[cfg(feature = "dongle_usb_slots")]
++            {
++                let [slot1_writer, slot2_writer] = keyboard_slot_writers;
++                embassy_futures::join::join(
++                    writer.run_writer(),
++                    embassy_futures::join::join(
++                        run_slot_writer(1, slot1_writer),
++                        run_slot_writer(2, slot2_writer),
++                    ),
++                )
++                .await;
++            }
++            #[cfg(not(feature = "dongle_usb_slots"))]
++            writer.run_writer().await
++        };
+ 
+         let mut led_reader = UsbLedReader::new(keyboard_reader);
+         let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
