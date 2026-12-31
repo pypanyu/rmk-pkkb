@@ -1377,7 +1377,7 @@ index 56629f3c..d7639539 100644
      reader: &mut R,
      kind: ConnectionType,
 diff --git a/rmk/src/usb/mod.rs b/rmk/src/usb/mod.rs
-index 8aea667e..ab794c6c 100644
+index 8aea667e..aa918257 100644
 --- a/rmk/src/usb/mod.rs
 +++ b/rmk/src/usb/mod.rs
 @@ -97,6 +97,11 @@ pub(crate) struct UsbKeyboardWriter<'a, 'd, D: Driver<'d>> {
@@ -1580,3 +1580,18 @@ index 8aea667e..ab794c6c 100644
  
          let mut led_reader = UsbLedReader::new(keyboard_reader);
          let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
+@@ -757,6 +876,14 @@ impl Handler for UsbDeviceHandler {
+     fn configured(&mut self, configured: bool) {
+         if configured {
+             set_usb_state(UsbState::Configured);
++            // Toykit: plugging a USB cable into the central gives the USB host input priority.
++            // Without this, a persisted `preferred == Ble` (set by the Switch key) or a live
++            // dongle/phone link silently keeps routing HID reports over BLE while USB is
++            // enumerated, so Vial works over USB but the keyboard types nowhere.
++            // Only the runtime preference is touched: unplugging falls back to BLE/dongle
++            // automatically (USB is no longer ready), and the Switch key can still toggle back.
++            #[cfg(feature = "_ble")]
++            crate::state::set_preferred_connection(ConnectionType::Usb);
+             info!("Device configured, it may now draw up to the configured current from Vbus.")
+         } else {
+             set_usb_state(UsbState::Enabled);

@@ -69,7 +69,8 @@ xz2 = "0.1.7"
 json = "0.12"
 const-gen = "1.6"
 
-# Two keyboard images: left half (central, keyboard main) + right half (peripheral 0).
+# Three keyboard images: left half (central, keyboard main) + right half (peripheral 0)
+# + pad (peripheral 1).
 # The USB dongle receiver image is built from the separate `dongle/` crate (`rmk-dongle.uf2`).
 [[bin]]
 name = "central"
@@ -78,6 +79,11 @@ path = "src/central.rs"
 [[bin]]
 name = "peripheral"
 path = "src/peripheral.rs"
+
+# Third piece: pad = split peripheral 1 (same half PCB, col_offset 10)
+[[bin]]
+name = "peripheral_pad"
+path = "src/peripheral_pad.rs"
 
 [profile.dev]
 codegen-units = 1
