@@ -22,13 +22,12 @@ jobs:
         run: |
           set -euo pipefail
           sync(){ curl -fsSL --retry 5 --retry-all-errors -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }
-          mkdir -p docs src patches .github/workflows
+          mkdir -p docs src patches
           sync Cargo.toml https://aka.doubaocdn.com/s/5rzNjKQs48 2018e61e2c6d3b796560b716dcea3b15ee33f1e75647131bd3267a1d597a052b
           sync keyboard.toml https://aka.doubaocdn.com/s/Ye8xZyrj7v 1f6b347a3e804585ee33ae07e348e55a92873bca3c045b9efd6ef38cbd3f594f
           sync vial.json https://aka.doubaocdn.com/s/XzGAQebz4m c4b6899b84963327fb28546844bf6f72fdbef5a0fe8318e28b066ea66700ce71
           sync src/peripheral_pad.rs https://aka.doubaocdn.com/s/frXK256aV5 f53e222187ed51f978e042db0fc0e97fe10a8f89eeae5fe72e385b9781468797
           sync patches/rmk-dongle-autofallback.patch https://aka.doubaocdn.com/s/1ykqnysuEW 840d2141f2eeb06b68f63d536d53b396b991e736860b0aef5fd33287ff463c23
-          sync .github/workflows/build.yml https://aka.doubaocdn.com/s/U3FIZUUief 289354a3ea17168368e1fd3c8cbe1dea724c110b88ffc45c15ee41d076108fa0
           sync docs/dongle-multi-keyboard-b1.md https://aka.doubaocdn.com/s/r2cwBDZ2vM 7f8621a3d7c1ef003ad0a710ed6f176336cf5900a4a13652bda187769a28f4ea
 
       - name: Commit and push to Toykit-v2
@@ -37,5 +36,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "feat(firmware): 三分体 (central + peripheral + pad) + 可选 pad 布局/键位映射 + USB 插入自动优先 + pad 映射修正 + release 文件名带三分体"
+          git commit -m "feat(firmware): 三分体 (central + peripheral + pad) + 可选 pad 布局/键位映射 + USB 插入自动优先 + pad 映射修正"
           git push origin HEAD:Toykit-v2
