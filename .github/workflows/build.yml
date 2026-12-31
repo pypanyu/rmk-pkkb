@@ -75,19 +75,20 @@ jobs:
       - name: Apply RMK dongle auto-fallback patch
         run: bash scripts/apply-rmk-patch.sh
 
-      # 三模镜像（对齐分支 Toykit多配列-dongle）：
-      #   central     -> 左半区（键盘主手 / split central：USB 有线 + BLE 主机槽位 Toykit 1~3 + dongle 槽位 User8）
-      #   peripheral  -> 右半区（peripheral 0，Right 电量）
-      #   dongle      -> dongle 板（独立 crate dongle/：rmk::dongle 接收器 + 128x32 OLED 主题渲染器）
-      - name: Build firmware (release) - central + peripheral + dongle
+      # 三分体三模镜像：
+      #   central        -> 左半区（键盘主手 / split central：USB 有线 + BLE 主机槽位 Toykit 1~3 + dongle 槽位 User8）
+      #   peripheral     -> 右半区（peripheral 0，Right 电量）
+      #   peripheral_pad -> pad（peripheral 1，独立 BLE 地址，Vial 布局里勾选 pad 后出现数字小键盘）
+      #   dongle         -> dongle 板（独立 crate dongle/：rmk::dongle 接收器 + 128x32 OLED 主题渲染器）
+      - name: Build firmware (release) - central + peripheral + peripheral_pad + dongle
         run: |
           cargo build --release
           (cd dongle && cargo build --release)
 
-      - name: Generate .hex for all three images
+      - name: Generate .hex for all images
         run: |
           set -euo pipefail
-          for bin in central peripheral; do
+          for bin in central peripheral peripheral_pad; do
             cargo objcopy --release --target thumbv7em-none-eabihf --bin "$bin" -- -O ihex "rmk-${bin}.hex"
           done
           (cd dongle && cargo objcopy --release --target thumbv7em-none-eabihf --bin dongle -- -O ihex ../rmk-dongle.hex)
@@ -95,24 +96,35 @@ jobs:
       - name: Convert .hex to .uf2
         run: |
           set -euo pipefail
-          for name in central peripheral dongle; do
+          for name in central peripheral peripheral_pad dongle; do
             cargo hex-to-uf2 --input-path "rmk-${name}.hex" --output-path "rmk-${name}.uf2" --family nrf52840
           done
+
+      - name: Rename release files with 三分体 (trisplit) prefix
+        run: |
+          set -euo pipefail
+          mkdir -p release-files
+          for name in central peripheral peripheral_pad dongle; do
+            cp "rmk-${name}.uf2" "release-files/三分体-Toykit-v2-${name}.uf2"
+            cp "rmk-${name}.hex" "release-files/三分体-Toykit-v2-${name}.hex"
+          done
+          ls -l release-files
 
       - name: Size report
         run: |
           arm-none-eabi-size \
             target/thumbv7em-none-eabihf/release/central \
             target/thumbv7em-none-eabihf/release/peripheral \
+            target/thumbv7em-none-eabihf/release/peripheral_pad \
             dongle/target/thumbv7em-none-eabihf/release/dongle
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: toykit-v2-trimode-firmware
+          name: toykit-v2-三分体-trimode-firmware
           path: |
-            rmk-*.uf2
-            rmk-*.hex
+            release-files/*
+            vial.json
 
       # Firmware lands in the repo as a Release so it can be downloaded without
       # cloning: on a v* tag, on a manual run, or on any commit whose message
@@ -128,4 +140,4 @@ jobs:
             tag="fw-$(date -u +%Y%m%d-%H%M%S)"
           fi
           short_sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
-          gh release create "$tag" rmk-central.uf2 rmk-peripheral.uf2 rmk-dongle.uf2 rmk-central.hex rmk-peripheral.hex rmk-dongle.hex --target "${GITHUB_SHA}" --title "Toykit v2 tri-mode firmware ${tag}" --notes "auto build @ ${short_sha}: tri-mode (USB / BLE / dongle) — rmk-central.uf2 = 左半区键盘主手 (central, BLE 名 Toykit 1/2/3), rmk-peripheral.uf2 = 右半区 (peripheral 0), rmk-dongle.uf2 = dongle 板接收器 + OLED (5 themes: BONGO/FOCUS/MODERN/PIKACHU/GAMEBOY, 主题掉电保存). Switch to dongle with User8 on (3,7) (hold 5s to re-pair); unplug dongle auto-falls back to the previous BLE host slot."
+          gh release create "$tag" release-files/*.uf2 release-files/*.hex vial.json --target "${GITHUB_SHA}" --title "Toykit v2 三分体 tri-mode firmware ${tag}" --notes "auto build @ ${short_sha}: 三分体三模 (USB / BLE / dongle, 4 images) — 三分体-Toykit-v2-central.uf2 = 左半区键盘主手 (central, BLE 名 Toykit 1/2/3, 插线 USB 自动优先), 三分体-Toykit-v2-peripheral.uf2 = 右半区 (peripheral 0), 三分体-Toykit-v2-peripheral_pad.uf2 = pad (peripheral 1, 逆时针 90° 使用的半板数字小键盘), 三分体-Toykit-v2-dongle.uf2 = dongle 板接收器 + OLED (5 themes: BONGO/FOCUS/MODERN/PIKACHU/GAMEBOY, 主题掉电保存). Vial 布局下拉 + 独立 pad 勾选: 不勾 pad = 原 30 键, 勾上 = 右侧 4x5 数字小键盘 (映射 (u,14-v)); Switch to dongle with User8 on (3,7) (hold 5s to re-pair); unplug dongle auto-falls back to the previous BLE host slot."
