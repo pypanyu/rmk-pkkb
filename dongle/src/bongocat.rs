@@ -5,7 +5,7 @@
 //! framebuffer and blits it into RMK's `DrawTarget`, so no other scene widget
 //! can overwrite a cell.
 //!
-//! Five themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
+//! Seven themes, cycled by a key on the keyboard (see [`USER_THEME_NEXT`]):
 //!
 //! ```text
 //!  BONGO                     FOCUS
@@ -18,10 +18,23 @@
 //!  --------------------------------------
 //!  QWERTY_                                <- 5x7 at 2x
 //!
-//!  PIKACHU                   GAMEBOY
-//!  L 88% [==]  KE            +-+   L 80% [==]  (A)(B)
-//!  LAYER 0     Y|            <^>   LVL 0   |GB|  ||
-//!  R 92% [==]                v v   BASE    (A)(B)
+//!  PIKACHU                   VINYL
+//!  L 88% [==]  KE            (@)  L0       L:82
+//!  LAYER 0     Y|            /   |||.|.||  R:91
+//!  R 92% [==]                \__  ||||.|||
+//!
+//!  ORB (reference dashboard)
+//!  [icon] TOYKIT   WPM |||| 81
+//!  LAYER 0   +---------+  +---+
+//!  QWERT     |L ### 72%|  |bot|
+//!            +---------+  +---+
+//!            |R ### 100%|
+//!            +---------+
+//!
+//!  DUO (dual-cat typing)
+//!  /\_/\  L:88 R:93  /\_/\
+//!  (o.o)     L0      (o.o)
+//!  _/ \_             _/ \_
 //! ```
 //!
 //! * `BONGO`   - three text lines + the bongo-cat animation (from the photos).
@@ -30,11 +43,24 @@
 //! * `MODERN`  - battery icons, a centred `LAYER` capsule, a separator line and
 //!   a double-height typed character echo with state machine (link / low
 //!   battery / idle cat / typing).
-//! * `PIKACHU` - static: Pikachu head on the left, `L` / `LAYER` / `R` column
-//!   in the middle, and a live typed-letter echo (5x7 at 2x, 3 chars per row,
-//!   2 rows) filling the right-hand area.
-//! * `GAMEBOY` - D-pad, hearts and a handheld console; press a key and it turns
-//!   into a score screen (`+1 COIN` / `WPM` / `+100 XP`).
+//! * `PIKACHU` - Pikachu head on the left (bounces, squints happily, opens its
+//!   mouth and sparks a tiny bolt while typing), `L` / `LAYER` / `R` column in
+//!   the middle, and a live typed-letter echo (5x7 at 2x, 3 chars per row, 2
+//!   rows) filling the right-hand area.
+//! * `VINYL`   - vinyl record (spins, faster while typing) + tonearm on the
+//!   left, big `L<layer>` over a 12-band equalizer in the middle, `L:82` /
+//!   `R:91` on the right. The equalizer bars dance irregularly while typing.
+//! * `ORB`     - reference dashboard: inverted bar with keyboard name `TOYKIT`,
+//!   live WPM bar chart + number; below: current layer, newest 5 typed chars
+//!   (2x), L/R battery boxes and the robot mascot.
+//! * `DUO`     - dual bongo cats facing each other, `L:88 R:93` on top and big
+//!   `L<layer>` between them. Uses the same WPM / punch animation modes as the
+//!   BONGO cat (idle 2500 ms, slow 222 ms, medium 83 ms, fast 50 ms; a key
+//!   press resets the 280 ms fast window to frame 0).
+//!
+//! `GAMEBOY` was removed in this revision and replaced by `VINYL` at slot 4;
+//! `ORB` keeps slot 5 and `DUO` is appended at slot 6, so a flash-saved `ORB`
+//! choice stays valid.
 //!
 //! dongle-receiver context (this crate is the `rmk::dongle` USB receiver, NOT a
 //! split central): the OLED is driven by the events the keyboard forwards over
@@ -168,6 +194,49 @@ const CURSOR_BLINK_MS: u64 = 500;
 const LOW_BATTERY_PCT: u8 = 20;
 const IDLE_CAT_MS: u64 = 8_000;
 
+/// Typing-animation tuning for `PIKACHU` / `VINYL` / `DUO`.
+///
+/// * `TYPER_MS` keeps the animation alive for a short tail after the last key
+///   press, so short pauses between keystrokes do not freeze the motion.
+/// * `PIKA_FRAME_MS` is one beat of the Pikachu hop / happy-face / spark loop.
+/// * `VINYL_BAR_TICK_MS` advances the pseudo-random equalizer pattern;
+///   `VINYL_SPIN_FAST_MS` / `VINYL_SPIN_SLOW_MS` step the record notch around
+///   its 16-point ring (typing / idle).
+///
+/// `DUO` does not use these: it mirrors `BongoAnimation`'s WPM modes and
+/// periods (see `draw_duo`).
+const TYPER_MS: u64 = 900;
+const PIKA_FRAME_MS: u64 = 130;
+const VINYL_BAR_TICK_MS: u64 = 55;
+const VINYL_SPIN_FAST_MS: u64 = 70;
+const VINYL_SPIN_SLOW_MS: u64 = 300;
+
+/// Frame cadence copied from `BongoAnimation` for the `DUO` theme.
+const DUO_IDLE_MS: u64 = 2_500;
+const DUO_SLOW_MS: u64 = 222;
+const DUO_MEDIUM_MS: u64 = 83;
+const DUO_FAST_MS: u64 = 50;
+
+/// 16 integer points on a radius-8 ring, used for the rotating vinyl notch.
+const VINYL_RING: [(i16, i16); 16] = [
+    (8, 0),
+    (7, 3),
+    (6, 6),
+    (3, 7),
+    (0, 8),
+    (-3, 7),
+    (-6, 6),
+    (-7, 3),
+    (-8, 0),
+    (-7, -3),
+    (-6, -6),
+    (-3, -7),
+    (0, -8),
+    (3, -7),
+    (6, -6),
+    (7, -3),
+];
+
 /// Subscriber for `ActionEvent`, which is the only RMK event that carries the
 /// resolved `Action` (i.e. the keycode) rather than just a matrix position.
 ///
@@ -186,20 +255,31 @@ enum Theme {
     /// line of typed input (also drives the low-battery / connecting / idle
     /// cat states).
     Modern,
-    /// Static Pikachu head + `L` / `LAYER` / `R` column + a live 2x echo of
-    /// the last six typed characters on the right.
+    /// Pikachu head (animated while typing) + `L` / `LAYER` / `R` column + a
+    /// live 2x echo of the last six typed characters on the right.
     Pikachu,
-    /// Game Boy handheld: D-pad, hearts, console sprite, A/B buttons.
-    /// Holding a key scores `+1 COIN` / `+100 XP`.
-    Gameboy,
+    /// Vinyl record + tonearm, big `L<layer>`, 12-band equalizer that dances
+    /// irregularly while typing, and `L:82` / `R:91` on the right.
+    Vinyl,
+    /// Reference dashboard (ORB-34 layout): inverted title bar with keyboard
+    /// name, live WPM bars + number; lower area with layer, the newest five
+    /// typed characters, L/R battery boxes and the robot icon.
+    Orb,
+    /// Dual bongo cats: two mirrored cats slapping the table alternately while
+    /// typing, with `L:88 R:93` on top and big `L<layer>` in the middle.
+    Duo,
 }
 
-const THEMES: [Theme; 5] = [
+/// Slot 4 is `VINYL` (was `GAMEBOY`); `ORB` deliberately stays at slot 5 so
+/// the persisted theme index written by the previous build keeps working.
+const THEMES: [Theme; 7] = [
     Theme::Bongo,
     Theme::Focus,
     Theme::Modern,
     Theme::Pikachu,
-    Theme::Gameboy,
+    Theme::Vinyl,
+    Theme::Orb,
+    Theme::Duo,
 ];
 
 impl Theme {
@@ -210,7 +290,9 @@ impl Theme {
             Theme::Focus => "FOCUS",
             Theme::Modern => "MODERN",
             Theme::Pikachu => "PIKACHU",
-            Theme::Gameboy => "GAMEBOY",
+            Theme::Vinyl => "VINYL",
+            Theme::Orb => "ORB",
+            Theme::Duo => "DUO",
         }
     }
 }
@@ -252,6 +334,18 @@ impl Line {
             self.push_char(char::from(b'0' + (value / 10) % 10));
         }
         self.push_char(char::from(b'0' + value % 10));
+    }
+
+    /// Decimal, no leading zeros, capped to `999` (for WPM).
+    fn push_u16_decimal(&mut self, value: u16) {
+        let value = value.min(999);
+        if value >= 100 {
+            self.push_char(char::from(b'0' + (value / 100) as u8));
+        }
+        if value >= 10 {
+            self.push_char(char::from(b'0' + ((value / 10) % 10) as u8));
+        }
+        self.push_char(char::from(b'0' + (value % 10) as u8));
     }
 
     fn as_str(&self) -> &str {
@@ -408,55 +502,121 @@ const PIKA: [&str; 27] = [
     "...........#########............",
 ];
 
-/// 20x28 Game Boy handheld for the `GAMEBOY` theme.
-const GB: [&str; 28] = [
-    ".##################.",
-    "#..................#",
-    "#..................#",
-    "#..##############..#",
-    "#..#............#..#",
-    "#..#.##.........#..#",
-    "#..#.#..........#..#",
-    "#..#............#..#",
-    "#..#............#..#",
-    "#..#............#..#",
-    "#..#............#..#",
-    "#..#............#..#",
-    "#..#............#..#",
-    "#..##############..#",
-    "#..................#",
-    "#....##............#",
-    "#....##............#",
-    "#..######....###...#",
-    "#..######....###...#",
-    "#..######....###...#",
-    "#....##............#",
-    "#....##.........####",
-    "#...............####",
-    "#...............####",
-    "#..................#",
-    "#...........#.#.#..#",
-    "#..................#",
-    ".##################.",
+/// 36x30 left bongo cat for the `DUO` theme, traced from the reference art.
+/// Line-art paw is a small half-circle on the table edge (`rest` frame). Extra
+/// rows below the table line hold the hanging paw arc and impact dashes.
+const DUO_CAT_REST: [&str; 30] = [
+    "...................##...............",
+    ".....#............##.#..............",
+    "....###..........##..#..............",
+    "....#.#..........#...#..............",
+    "...#...#..#######....#..............",
+    "...#....######.......#..............",
+    "...#....##...........#..............",
+    "...#.................##.............",
+    "...#..................#.............",
+    "...#..................##............",
+    "...#...................#............",
+    "...#...................##...........",
+    "..#................##...#...........",
+    "..#................##...#...........",
+    "..#......##........##...#...........",
+    "..#......##....#.#......#...........",
+    ".#.......##..#.###..................",
+    ".#............#........#............",
+    ".#.....................#............",
+    ".#....###..............#............",
+    "#.....####..............##..........",
+    "#........#................#######...",
+    "#.........#................#.....#..",
+    "##..#.....##..............#.......#.",
+    "......####................#.......#.",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
 ];
 
-/// 15x15 D-pad, drawn at the top-left of `GAMEBOY`.
-const DPAD: [&str; 15] = [
-    ".....#####.....",
-    ".....#####.....",
-    ".....#####.....",
-    ".....#####.....",
-    ".....#####.....",
-    "###############",
-    "###############",
-    "#######.#######",
-    "###############",
-    "###############",
-    ".....#####.....",
-    ".....#####.....",
-    ".....#####.....",
-    ".....#####.....",
-    ".....#####.....",
+/// Same cat with the arm line reaching down past the table line; the paw is a
+/// small half-circle arc hanging below the line (tap frame). The right-hand cat
+/// in `DUO` is this sprite mirrored horizontally.
+const DUO_CAT_TAP: [&str; 30] = [
+    "...................##...............",
+    ".....#............##.#..............",
+    "....###..........##..#..............",
+    "....#.#..........#...#..............",
+    "...#...#..#######....#..............",
+    "...#....######.......#..............",
+    "...#....##...........#..............",
+    "...#.................##.............",
+    "...#..................#.............",
+    "...#..................##............",
+    "...#...................#............",
+    "...#...................##...........",
+    "..#................##...#...........",
+    "..#................##...#...........",
+    "..#......##........##...#...........",
+    "..#......##....#.#......#...........",
+    ".#.......##..#.###..................",
+    ".#............#........#............",
+    ".#.....................##...........",
+    ".#....###...............#...........",
+    "#.....####...............#..........",
+    "#........#...............#..........",
+    "#.........#..............#..........",
+    "##..#.....##..............#.........",
+    "......####................#.........",
+    "......................#......#......",
+    ".......................#....#.......",
+    "........................####........",
+    "....................................",
+    "....................................",
+];
+
+/// 4x8 lightning spark shown beside Pikachu on the typing beat.
+const PIKA_BOLT: [&str; 8] = [
+    "...#",
+    "..#.",
+    "..#.",
+    ".###",
+    "..#.",
+    ".#..",
+    ".#..",
+    "#...",
+];
+
+/// 7x7 robot/keyboard face for the `ORB` top bar (drawn black on the white bar).
+const ORB_ICON: [&str; 7] = [
+    "#######",
+    "#.....#",
+    "#.#.#.#",
+    "#.#.#.#",
+    "#.....#",
+    "#.###.#",
+    "#######",
+];
+
+/// 15x18 robot mascot for the `ORB` lower-right corner.
+const ORB_ROBOT: [&str; 18] = [
+    "...............",
+    "....#######....",
+    "....#.....#....",
+    ".#..#.#.#.#..#.",
+    ".#..#.#.#.#..#.",
+    ".#..#.#.#.#..#.",
+    "....#.....#....",
+    "....#.###.#....",
+    "....#######....",
+    ".......#.......",
+    "..###########..",
+    "..#.........#..",
+    "..#.........#..",
+    "..#..#####..#..",
+    "..#.........#..",
+    "..#..#...#..#..",
+    "..#.........#..",
+    "..###########..",
 ];
 
 /// HID usage id -> printable character. Only glyphs that the 5x7 font in
@@ -472,6 +632,7 @@ fn hid_char(code: HidKeyCode) -> Option<char> {
         0x2E => Some('+'),
         0x2F => Some('/'),
         0x33 => Some(':'),
+        0x37 => Some('.'),
         _ => None,
     }
 }
@@ -571,19 +732,6 @@ fn draw_frame(canvas: &mut PageCanvas<'_>, x: i16, y: i16, w: i16, h: i16) {
     }
 }
 
-/// Horizontal battery bar: outline plus a fill growing from the left.
-fn draw_hbar(canvas: &mut PageCanvas<'_>, x: i16, y: i16, w: i16, h: i16, level: Option<u8>) {
-    draw_frame(canvas, x, y, w, h);
-    let Some(level) = level else { return };
-    let inner_w = w - 2;
-    let filled = (i32::from(level) * i32::from(inner_w) / 100) as i16;
-    for dx in 0..filled {
-        for dy in 1..h - 1 {
-            let _ = canvas.draw_pixel(DPoint::new(x + 1 + dx, y + dy), BinaryColor::On);
-        }
-    }
-}
-
 /// Horizontal battery icon for the `MODERN` status row: 8x6 body + 1 px cap on
 /// the right, filled from the left by `level`. 8 px keeps the outline readable
 /// even at 96-100 %, where a 6 px body would fill up solid.
@@ -640,7 +788,8 @@ fn draw_warn(canvas: &mut PageCanvas<'_>, x: i16, y: i16) {
     let _ = canvas.draw_pixel(DPoint::new(x + 5, y + 8), BinaryColor::On);
 }
 
-/// 1 px circle outline (midpoint algorithm), used for the `GAMEBOY` A/B keys.
+/// 1 px circle outline (midpoint algorithm), used for the `VINYL` record,
+/// groove/label rings and tonearm pivot.
 fn draw_circle(canvas: &mut PageCanvas<'_>, cx: i16, cy: i16, r: i16) {
     let (mut x, mut y, mut err) = (r, 0i16, 1 - r);
     while x >= y {
@@ -666,14 +815,90 @@ fn draw_circle(canvas: &mut PageCanvas<'_>, cx: i16, cy: i16, r: i16) {
     }
 }
 
+/// Filled rectangle with inclusive corners, used by `VINYL` (record label,
+/// rotating notch, tonearm head) and `DUO` (table line).
+fn fill_rect(canvas: &mut PageCanvas<'_>, x0: i16, y0: i16, x1: i16, y1: i16) {
+    fill_rect_color(canvas, x0, y0, x1, y1, BinaryColor::On);
+}
+
+/// Filled rectangle with an explicit colour, used to erase the table line
+/// under `DUO`'s slapping paw before drawing the tap frame.
+fn fill_rect_color(
+    canvas: &mut PageCanvas<'_>,
+    x0: i16,
+    y0: i16,
+    x1: i16,
+    y1: i16,
+    color: BinaryColor,
+) {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let _ = canvas.draw_pixel(DPoint::new(x, y), color);
+        }
+    }
+}
+
+/// 1 px Bresenham line, used for the `VINYL` tonearm.
+fn draw_line(canvas: &mut PageCanvas<'_>, x0: i16, y0: i16, x1: i16, y1: i16) {
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    let (mut x, mut y) = (x0, y0);
+    loop {
+        let _ = canvas.draw_pixel(DPoint::new(x, y), BinaryColor::On);
+        if x == x1 && y == y1 {
+            break;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
+    }
+}
+
 /// Draw an ASCII-art sprite ('#' = lit pixel).
 fn draw_sprite(canvas: &mut PageCanvas<'_>, x: i16, y: i16, rows: &[&str]) {
+    draw_sprite_color(canvas, x, y, rows, BinaryColor::On);
+}
+
+/// Draw a sprite mirrored horizontally: `x` is the left edge of the sprite's
+/// bounding box, used for the right-hand cat in `DUO`.
+fn draw_sprite_mirror(canvas: &mut PageCanvas<'_>, x: i16, y: i16, rows: &[&str]) {
+    for (dy, row) in rows.iter().enumerate() {
+        let width = row.chars().count() as i16;
+        for (dx, ch) in row.chars().enumerate() {
+            if ch == '#' {
+                let _ = canvas.draw_pixel(
+                    DPoint::new(x + width - 1 - dx as i16, y + dy as i16),
+                    BinaryColor::On,
+                );
+            }
+        }
+    }
+}
+
+/// Draw an ASCII-art sprite using `color` (so it can be cleared to Off on the
+/// inverted `ORB` top bar).
+fn draw_sprite_color(
+    canvas: &mut PageCanvas<'_>,
+    x: i16,
+    y: i16,
+    rows: &[&str],
+    color: BinaryColor,
+) {
     for (dy, row) in rows.iter().enumerate() {
         for (dx, ch) in row.chars().enumerate() {
             if ch == '#' {
                 let _ = canvas.draw_pixel(
                     DPoint::new(x + dx as i16, y + dy as i16),
-                    BinaryColor::On,
+                    color,
                 );
             }
         }
@@ -694,6 +919,86 @@ fn draw_big(canvas: &mut PageCanvas<'_>, x: i16, y: i16, text: &str) {
 /// Width in px of `text` on the big line.
 fn big_width(chars: usize) -> i16 {
     (chars as i16) * BIG_CHAR_W - BIG_SCALE
+}
+
+/// The 2x `MODERN`/`ORB` big font with a locally drawn `.` glyph (FONT_5X7
+/// lacks `.` and would fall back to `?`). `.` is a 2x2 dot at the baseline,
+/// i.e. a 4x4 block after the 2x zoom.
+fn draw_big_text_dot(canvas: &mut PageCanvas<'_>, x: i16, y: i16, text: &str) {
+    let mut zoom = Zoom {
+        inner: canvas,
+        scale: BIG_SCALE,
+        ox: x,
+        oy: y,
+    };
+    let mut cursor: i16 = 0;
+    for ch in text.chars() {
+        if ch == '.' {
+            for px in 1..3 {
+                for py in 5..7 {
+                    let _ = zoom.draw_pixel(DPoint::new(cursor + px, py), BinaryColor::On);
+                }
+            }
+        } else {
+            let mut buf = [0u8; 4];
+            let glyph = ch.encode_utf8(&mut buf);
+            let _ = FONT_5X7.draw(&mut zoom, DPoint::new(cursor, 0), glyph, BinaryColor::On);
+        }
+        cursor += 6;
+    }
+}
+
+/// Draw `text` with the 5x7 font in the given colour, right-aligned so its
+/// last pixel lands on `right_x`.
+fn draw_right_color(
+    canvas: &mut PageCanvas<'_>,
+    right_x: i16,
+    y: i16,
+    text: &str,
+    color: BinaryColor,
+) {
+    let w = text_width(text);
+    let x = right_x - w + 1;
+    let _ = FONT_5X7.draw(canvas, DPoint::new(x, y), text, color);
+}
+
+/// One `ORB` battery box: `L/R` + 3-cell bar + percentage.
+fn draw_orb_battery_box(
+    canvas: &mut PageCanvas<'_>,
+    x: i16,
+    y: i16,
+    label: &str,
+    level: Option<u8>,
+) {
+    draw_frame(canvas, x, y, 45, 10);
+    let _ = FONT_5X7.draw(canvas, DPoint::new(x + 2, y + 2), label, BinaryColor::On);
+
+    let blocks = match level {
+        Some(l) if l >= 67 => 3u8,
+        Some(l) if l >= 34 => 2,
+        Some(l) if l > 0 => 1,
+        _ => 0,
+    };
+    // Three 3x5 cells with 1 px gaps, at x+8..x+18. Filled = lit segment,
+    // frame-only = empty segment (a 2 px wide cell cannot show a hollow frame).
+    for i in 0..3i16 {
+        let cx = x + 8 + i * 4;
+        let cy = y + 2;
+        if (i as u8) < blocks {
+            for dx in 0..3 {
+                for dy in 0..5 {
+                    let _ = canvas.draw_pixel(DPoint::new(cx + dx, cy + dy), BinaryColor::On);
+                }
+            }
+        } else {
+            draw_frame(canvas, cx, cy, 3, 5);
+        }
+    }
+
+    let mut pct = Line::new();
+    push_battery_str(&mut pct, level);
+    // Right inner edge x+42 keeps 1 px padding before the right border.
+    draw_right_color(canvas, x + 42, y + 2, pct.as_str(), BinaryColor::On);
 }
 
 /// `PIKACHU` right-hand typed-letter echo: the newest six characters of the
@@ -955,12 +1260,32 @@ impl BongoCatRenderer {
     }
 
     fn draw_text_line(canvas: &mut PageCanvas<'_>, y: i16, line: &Line) {
-        let _ = FONT_5X7.draw(
-            canvas,
-            DPoint::new(TEXT_X, y),
-            line.as_str(),
-            BinaryColor::On,
-        );
+        Self::draw_text_dot(canvas, DPoint::new(TEXT_X, y), line.as_str());
+    }
+
+    /// Draw `text` with the 5x7 font, adding the one glyph `FONT_5X7` lacks:
+    /// `.` (the bundled font maps unknown characters to `?`, which turned the
+    /// link label `2.4G` into `2?4G`). `.` advances 6 px like every other glyph
+    /// and is drawn as a 2x2 dot sitting on the baseline (rows 5-6).
+    fn draw_text_dot(canvas: &mut PageCanvas<'_>, pos: DPoint, text: &str) {
+        let mut x = pos.x;
+        for ch in text.chars() {
+            if ch == '.' {
+                for dx in 1..3 {
+                    for dy in 5..7 {
+                        let _ = canvas.draw_pixel(
+                            DPoint::new(x + dx, pos.y + dy),
+                            BinaryColor::On,
+                        );
+                    }
+                }
+            } else {
+                let mut buf = [0u8; 4];
+                let glyph = ch.encode_utf8(&mut buf);
+                let _ = FONT_5X7.draw(canvas, DPoint::new(x, pos.y), glyph, BinaryColor::On);
+            }
+            x = x.saturating_add(6);
+        }
     }
 
     /// `BONGO`: three lines on the left, the cat is drawn by `render`.
@@ -1110,14 +1435,70 @@ impl BongoCatRenderer {
         }
     }
 
-    /// `PIKACHU`: static theme. Pikachu head on the left, battery + layer
-    /// column in the middle, and a live echo of the last typed letters in the
-    /// 44x32 area on the right (see [`draw_typed_panel`]).
-    fn draw_pikachu(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, typed: &str) {
+    /// `PIKACHU`: Pikachu head + `L` / `LAYER` / `R` column + the 2x typed
+    /// echo. While a key was pressed within [`TYPER_MS`] the head runs a
+    /// three-beat loop: neutral -> hop 1 px + happy `^ ^` eyes -> happy eyes +
+    /// open mouth + a small lightning spark beside the cheek.
+    fn draw_pikachu(
+        canvas: &mut PageCanvas<'_>,
+        ctx: &RenderContext,
+        typed: &str,
+        now_ms: u64,
+        last_key_ms: u64,
+    ) {
         let left = battery_level(ctx, 0);
         let right = battery_level(ctx, 1);
 
-        draw_sprite(canvas, 0, 1, &PIKA);
+        let typing = last_key_ms > 0 && now_ms.saturating_sub(last_key_ms) < TYPER_MS;
+        let phase = if typing {
+            ((now_ms / PIKA_FRAME_MS) % 3) as u8
+        } else {
+            0
+        };
+        // Beat 1 hops 1 px up; idle and the other beats sit at y = 1.
+        let pika_y: i16 = if phase == 1 { 0 } else { 1 };
+        draw_sprite(canvas, 0, pika_y, &PIKA);
+
+        if phase >= 1 {
+            // Happy eyes: replace each 3x3 dark eye block with a thin `^`
+            // (one dark pixel on top, two dark pixels below on the sides).
+            for ex in [10i16, 21] {
+                let ey = pika_y + 15;
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let _ = canvas.draw_pixel(
+                            DPoint::new(ex + dx, ey + dy),
+                            BinaryColor::On,
+                        );
+                    }
+                }
+                for (dx, dy) in [(1i16, 0i16), (0, 1), (2, 1)] {
+                    let _ = canvas.draw_pixel(
+                        DPoint::new(ex + dx, ey + dy),
+                        BinaryColor::Off,
+                    );
+                }
+            }
+        }
+        if phase == 2 {
+            // Open mouth: a 5x2 dark oval plus a 3 px lower lip.
+            for yy in 21..=22i16 {
+                for xx in 14..=18i16 {
+                    let _ = canvas.draw_pixel(
+                        DPoint::new(xx, pika_y + yy),
+                        BinaryColor::Off,
+                    );
+                }
+            }
+            for xx in 15..=17i16 {
+                let _ = canvas.draw_pixel(
+                    DPoint::new(xx, pika_y + 23),
+                    BinaryColor::Off,
+                );
+            }
+            // Small lightning bolt between the cheek and the `LAYER` column.
+            draw_sprite(canvas, 32, 8, &PIKA_BOLT);
+        }
 
         let mut l = Line::new();
         l.push_str("L ");
@@ -1139,69 +1520,367 @@ impl BongoCatRenderer {
         draw_typed_panel(canvas, typed);
     }
 
-    /// `GAMEBOY`: D-pad + hearts + `PLAY` on the left, console in the middle,
-    /// A/B buttons and signal bars on the right. While a key is held it turns
-    /// into a score screen (`+1 COIN` / `WPM` / `+100 XP`).
-    fn draw_gameboy(canvas: &mut PageCanvas<'_>, ctx: &RenderContext, punching: bool) {
-        let left = battery_level(ctx, 0);
-        let right = battery_level(ctx, 1);
+    /// Stable 32-bit mix used to derive the `VINYL` equalizer heights.
+    fn mix32(mut v: u32) -> u32 {
+        v ^= v >> 16;
+        v = v.wrapping_mul(0x7feb_352d);
+        v ^= v >> 15;
+        v = v.wrapping_mul(0x846c_a68b);
+        v ^= v >> 16;
+        v
+    }
 
-        if punching {
-            draw_sprite(canvas, 2, 2, &GB);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(26, 0), "+1 COIN", BinaryColor::On);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(26, 10), "WPM 125", BinaryColor::On);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(26, 21), "+100 XP", BinaryColor::On);
-            draw_hbar(canvas, 26, 29, 36, 3, Some(60));
-            draw_sprite(canvas, 70, 2, &GB);
-            let _ = FONT_5X7.draw(canvas, DPoint::new(94, 4), "TAP", BinaryColor::On);
-            draw_circle(canvas, 96, 18, 3);
-            draw_circle(canvas, 106, 18, 3);
-            return;
+    /// `VINYL`: vinyl record + tonearm, big `L<layer>` over a 12-band
+    /// equalizer, and `L:82` / `R:91` on the right.
+    ///
+    /// ```text
+    ///    .-.        L0        L:82
+    ///   (o o)   ||.|.|||.|.|  R:91
+    ///    `-'     ||||.||||.||
+    /// ```
+    ///
+    /// While a key was pressed within [`TYPER_MS`] the bars re-roll every
+    /// [`VINYL_BAR_TICK_MS`] from a hash of (band, tick), with the energy
+    /// fading from 100 % to 25 % after the last key, so the motion is
+    /// irregular rather than a steady sine wave. The record notch steps around
+    /// [`VINYL_RING`] slowly when idle and about 4x faster while typing.
+    fn draw_vinyl(
+        canvas: &mut PageCanvas<'_>,
+        ctx: &RenderContext,
+        now_ms: u64,
+        last_key_ms: u64,
+    ) {
+        let active = last_key_ms > 0 && now_ms.saturating_sub(last_key_ms) < TYPER_MS;
+
+        // ---- left: vinyl record (center 16,16; radius 12) ----
+        let (cx, cy) = (16i16, 16i16);
+        draw_circle(canvas, cx, cy, 12);
+        // Label ring: outer ring r=4, inner hole r=2 cleared, then a 2x2
+        // spindle dot in the middle.
+        draw_circle(canvas, cx, cy, 4);
+        for dy in -2..=2i16 {
+            for dx in -2..=2i16 {
+                if dx * dx + dy * dy <= 4 {
+                    let _ = canvas.draw_pixel(
+                        DPoint::new(cx + dx, cy + dy),
+                        BinaryColor::Off,
+                    );
+                }
+            }
+        }
+        fill_rect(canvas, cx - 1, cy - 1, cx, cy);
+
+        // Rotating notch: two opposite 2x2 blocks on the r=8 ring.
+        let spin_ms = if active {
+            VINYL_SPIN_FAST_MS
+        } else {
+            VINYL_SPIN_SLOW_MS
+        };
+        let step = ((now_ms / spin_ms) % 16) as usize;
+        for offset in [0usize, 8] {
+            let (dx, dy) = VINYL_RING[(step + offset) % VINYL_RING.len()];
+            fill_rect(
+                canvas,
+                cx + dx - 1,
+                cy + dy - 1,
+                cx + dx,
+                cy + dy,
+            );
         }
 
-        draw_sprite(canvas, 0, 0, &DPAD);
-        draw_sprite(canvas, 1, 17, &HEART);
-        draw_sprite(canvas, 9, 17, &HEART);
-        draw_sprite(canvas, 17, 17, &HEART);
-        // ground strip under the D-pad (the brick row of the reference art)
-        for bx in [0i16, 6, 12, 18] {
-            for dx in 0..4 {
-                let _ = canvas.draw_pixel(DPoint::new(bx + dx, 26), BinaryColor::On);
-                let _ = canvas.draw_pixel(DPoint::new(bx + dx, 27), BinaryColor::On);
+        // Tonearm: pivot block, arm down-left and the cartridge head.
+        fill_rect(canvas, 29, 3, 31, 5);
+        draw_line(canvas, 30, 6, 22, 19);
+        fill_rect(canvas, 20, 19, 22, 21);
+
+        // ---- middle top: big L<layer>, centered around x = 63 ----
+        let mut layer = Line::new();
+        layer.push_char('L');
+        layer.push_decimal(ctx.layer);
+        let chars = layer.as_str().chars().count() as i16;
+        draw_big(canvas, 63 - big_width(chars as usize) / 2, 0, layer.as_str());
+
+        // ---- middle bottom: 12 equalizer bands (2 px wide, 1 px gap) ----
+        // x = 45..80, baseline y = 30, max height 11 px (top y = 20).
+        const BANDS: usize = 12;
+        const IDLE_BARS: [i16; BANDS] = [2, 1, 2, 1, 3, 2, 1, 2, 3, 1, 2, 1];
+        let since = now_ms.saturating_sub(last_key_ms).min(TYPER_MS);
+        // 100 % -> 25 % energy while the typing tail decays.
+        let energy = 100 - since * 75 / TYPER_MS;
+        let tick = now_ms / VINYL_BAR_TICK_MS;
+        for (i, idle_h) in IDLE_BARS.iter().enumerate() {
+            let h = if active {
+                let seed = Self::mix32(
+                    (tick as u32)
+                        .wrapping_mul(0x9e37_79b1)
+                        ^ (i as u32).wrapping_mul(0x85eb_ca77),
+                );
+                let mut h = (1 + seed % 11) as u64 * energy / 100;
+                if h < 1 {
+                    h = 1;
+                }
+                h.min(11) as i16
+            } else {
+                *idle_h
+            };
+            let bx = 45 + i as i16 * 3;
+            for dy in 0..h {
+                fill_rect(canvas, bx, 30 - dy, bx + 1, 30 - dy);
             }
         }
 
+        // ---- right: L / R battery without the percent sign ----
         let mut l = Line::new();
-        l.push_str("L ");
-        push_battery_str(&mut l, left);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(24, 0), l.as_str(), BinaryColor::On);
-        draw_battery_icon(canvas, 54, 1, left);
-
-        let mut lvl = Line::new();
-        lvl.push_str("LVL ");
-        lvl.push_decimal(ctx.layer);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(24, 10), lvl.as_str(), BinaryColor::On);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(24, 21), "BASE", BinaryColor::On);
-
-        draw_sprite(canvas, 66, 2, &GB);
+        l.push_str("L:");
+        push_battery_short(&mut l, battery_level(ctx, 0));
+        let _ = FONT_5X7.draw(canvas, DPoint::new(98, 5), l.as_str(), BinaryColor::On);
 
         let mut r = Line::new();
-        r.push_str("R ");
-        push_battery_str(&mut r, right);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(88, 0), r.as_str(), BinaryColor::On);
-        draw_battery_icon(canvas, 118, 1, right);
+        r.push_str("R:");
+        push_battery_short(&mut r, battery_level(ctx, 1));
+        let _ = FONT_5X7.draw(canvas, DPoint::new(98, 19), r.as_str(), BinaryColor::On);
+    }
 
-        draw_circle(canvas, 90, 14, 3);
-        draw_circle(canvas, 100, 14, 3);
-        let _ = FONT_5X7.draw(canvas, DPoint::new(88, 22), "A B", BinaryColor::On);
+    /// Pick `(left_tap, right_tap, sink)` for the `DUO` cats.
+    ///
+    /// Mirrors `BongoAnimation`'s four WPM modes exactly (thresholds, period
+    /// and frame count), mapped onto the two cat poses we have:
+    ///
+    /// * Idle  (WPM 0..=4, 4 frames x 2500 ms): rest, and on frame 3 both cats
+    ///   settle 1 px ("breathing") instead of Bongo's slow blink.
+    /// * Slow  (WPM 5..=29, 9 x 222 ms): left slap on frames 0 & 6, right slap
+    ///   on frame 3, otherwise rest.
+    /// * Medium (WPM 30..=69, 6 x 83 ms): left slap frames 0-1, rest frame 2,
+    ///   right slap frames 3-4, rest frame 5.
+    /// * Fast  (WPM >= 70, 4 x 50 ms): frame 0 both cats slap together, frame
+    ///   1 left, frame 2 right, frame 3 rest.
+    ///
+    /// A key press opens the same 280 ms punch window as BONGO and forces
+    /// Fast mode starting at frame 0 (elapsed since the last press), so every
+    /// key produces the same `both -> left -> right -> rest` drum roll.
+    fn duo_pose(
+        wpm: u16,
+        now_ms: u64,
+        anim_clock_ms: u64,
+        punch_until_ms: u64,
+    ) -> (bool, bool, bool) {
+        if now_ms < punch_until_ms {
+            let elapsed = PUNCH_MS.saturating_sub(punch_until_ms.saturating_sub(now_ms));
+            return match (elapsed / DUO_FAST_MS) % 4 {
+                0 => (true, true, false),
+                1 => (true, false, false),
+                2 => (false, true, false),
+                _ => (false, false, false),
+            };
+        }
+        match wpm {
+            0..=4 => {
+                let sink = (anim_clock_ms / DUO_IDLE_MS) % 4 == 3;
+                (false, false, sink)
+            }
+            5..=29 => match (anim_clock_ms / DUO_SLOW_MS) % 9 {
+                0 | 6 => (true, false, false),
+                3 => (false, true, false),
+                _ => (false, false, false),
+            },
+            30..=69 => match (anim_clock_ms / DUO_MEDIUM_MS) % 6 {
+                0 | 1 => (true, false, false),
+                3 | 4 => (false, true, false),
+                _ => (false, false, false),
+            },
+            _ => match (anim_clock_ms / DUO_FAST_MS) % 4 {
+                0 => (true, true, false),
+                1 => (true, false, false),
+                2 => (false, true, false),
+                _ => (false, false, false),
+            },
+        }
+    }
 
-        for (i, h) in [2i16, 4, 6, 8].iter().enumerate() {
-            for dy in 0..*h {
-                let x = 104 + i as i16 * 3;
-                let _ = canvas.draw_pixel(DPoint::new(x, 30 - dy), BinaryColor::On);
-                let _ = canvas.draw_pixel(DPoint::new(x + 1, 30 - dy), BinaryColor::On);
+    /// `DUO`: dual bongo cats on the left/right (the right one mirrored), with
+    /// `L:88 R:93` on top and big `L<layer>` between them.
+    ///
+    /// The animation uses the same WPM modes, frame cadence and key-punch
+    /// reset as the `BONGO` theme's `BongoAnimation` (see [`Self::duo_pose`]).
+    fn draw_duo(
+        canvas: &mut PageCanvas<'_>,
+        ctx: &RenderContext,
+        now_ms: u64,
+        anim_clock_ms: u64,
+        punch_until_ms: u64,
+    ) {
+        let (left_tap, right_tap, sink) =
+            Self::duo_pose(ctx.wpm, now_ms, anim_clock_ms, punch_until_ms);
+        let cat_y = 2 + i16::from(sink);
+        const GROUND_Y: i16 = 26;
+
+        // Table lines under each cat (y = 26), with a gap for the centre text.
+        fill_rect(canvas, 0, GROUND_Y, 36, GROUND_Y);
+        fill_rect(canvas, 91, GROUND_Y, 127, GROUND_Y);
+        // When a paw slaps, erase the table line under its footprint so the
+        // half-circle arc hangs cleanly below the line instead of looking
+        // like a closed cup.
+        if left_tap {
+            fill_rect_color(canvas, 23, GROUND_Y, 32, GROUND_Y, BinaryColor::Off);
+        }
+        if right_tap {
+            fill_rect_color(canvas, 95, GROUND_Y, 104, GROUND_Y, BinaryColor::Off);
+        }
+
+        draw_sprite(
+            canvas,
+            2,
+            cat_y,
+            if left_tap {
+                &DUO_CAT_TAP
+            } else {
+                &DUO_CAT_REST
+            },
+        );
+        draw_sprite_mirror(
+            canvas,
+            90,
+            cat_y,
+            if right_tap {
+                &DUO_CAT_TAP
+            } else {
+                &DUO_CAT_REST
+            },
+        );
+
+        // Impact burst lines, only on the frame where that paw slaps down:
+        // two short slashes on each side of the contact point plus two dashes
+        // directly under the paw.
+        if left_tap {
+            for &(x0, y0, x1, y1) in &[
+                (18, 27, 21, 28),
+                (19, 31, 22, 30),
+                (26, 31, 28, 31),
+                (34, 28, 37, 27),
+                (33, 30, 36, 31),
+                (30, 31, 31, 31),
+            ] {
+                draw_line(canvas, x0, y0, x1, y1);
             }
         }
+        if right_tap {
+            for &(x0, y0, x1, y1) in &[
+                (109, 27, 106, 28),
+                (108, 31, 105, 30),
+                (101, 31, 99, 31),
+                (93, 28, 90, 27),
+                (94, 30, 91, 31),
+                (97, 31, 96, 31),
+            ] {
+                draw_line(canvas, x0, y0, x1, y1);
+            }
+        }
+
+        // ---- centre top: L:88 R:93 (9 chars, 53 px, x = 37..89) ----
+        let mut status = Line::new();
+        status.push_str("L:");
+        push_battery_short(&mut status, battery_level(ctx, 0));
+        status.push_str(" R:");
+        push_battery_short(&mut status, battery_level(ctx, 1));
+        let _ = FONT_5X7.draw(canvas, DPoint::new(37, 1), status.as_str(), BinaryColor::On);
+
+        // ---- centre bottom: big L<layer> ----
+        let mut layer = Line::new();
+        layer.push_char('L');
+        layer.push_decimal(ctx.layer);
+        let chars = layer.as_str().chars().count();
+        draw_big(canvas, 64 - big_width(chars) / 2, 12, layer.as_str());
+    }
+
+    /// `ORB`: reference dashboard theme.
+    ///
+    /// ```text
+    /// [icon] TOYKIT   WPM |||| 81    <- inverted 9 px top bar
+    /// LAYER 0   +---------+  +---+
+    /// QWERT     |L ### 72%|  |bot|
+    ///           +---------+  +---+
+    ///           |R ### 100%|
+    ///           +---------+
+    /// ```
+    ///
+    /// * Top-left: keyboard name `TOYKIT` + face icon.
+    /// * Top-right: live WPM bar chart (4 bars, 25-WPM steps) + `ctx.wpm`.
+    /// * Lower-left: `LAYER n` and the newest five typed characters at 2x.
+    /// * Lower-right: L/R battery boxes (3 blocks + percent) and robot mascot.
+    fn draw_orb(
+        canvas: &mut PageCanvas<'_>,
+        ctx: &RenderContext,
+        typed: &str,
+        now_ms: u64,
+    ) {
+        let wpm = ctx.wpm.min(999);
+
+        // ---- inverted title bar: y = 0..=8 (9 px) ----
+        for y in 0..9i16 {
+            for x in 0..SCREEN_W as i16 {
+                let _ = canvas.draw_pixel(DPoint::new(x, y), BinaryColor::On);
+            }
+        }
+        draw_sprite_color(canvas, 2, 1, &ORB_ICON, BinaryColor::Off);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(13, 1), "TOYKIT", BinaryColor::Off);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(68, 1), "WPM", BinaryColor::Off);
+
+        // 4 ascending bars (heights 2/4/6/7 px, baseline y = 7), one bar per
+        // 25 WPM step; inactive bars stay as a 1 px baseline tick. Baseline 7
+        // leaves the white margin row 8 clear above the black lower area.
+        let level = match wpm {
+            0 => 0usize,
+            1..=24 => 1,
+            25..=49 => 2,
+            50..=74 => 3,
+            _ => 4,
+        };
+        for (i, h) in [2i16, 4, 6, 7].iter().enumerate() {
+            let bx = 88 + i as i16 * 3;
+            let h = if i < level { *h } else { 1 };
+            for dy in 0..h {
+                for dx in 0..2 {
+                    let _ = canvas.draw_pixel(DPoint::new(bx + dx, 7 - dy), BinaryColor::Off);
+                }
+            }
+        }
+        let mut wpm_line = Line::new();
+        wpm_line.push_u16_decimal(wpm);
+        draw_right_color(canvas, 126, 1, wpm_line.as_str(), BinaryColor::Off);
+
+        // ---- lower area: y = 9..=31 ----
+        let layer = Self::layer_line(ctx);
+        let _ = FONT_5X7.draw(canvas, DPoint::new(2, 10), layer.as_str(), BinaryColor::On);
+
+        // newest five typed characters, 2x font at x = 1 -> ends at x = 58
+        let mut slots = [' '; 5];
+        let mut count = 0usize;
+        let total = typed.chars().count();
+        for ch in typed.chars().skip(total.saturating_sub(5)) {
+            if count < 5 {
+                slots[count] = ch;
+                count += 1;
+            }
+        }
+        let mut big_line = Line::new();
+        for ch in slots[..count].iter() {
+            big_line.push_char(*ch);
+        }
+        draw_big_text_dot(canvas, 1, 18, big_line.as_str());
+        // Blinking caret at the next free slot while fewer than 5 chars.
+        if count < 5 && (now_ms / CURSOR_BLINK_MS) % 2 == 0 {
+            let cx = 1 + count as i16 * BIG_CHAR_W + 2;
+            for dx in 0..4 {
+                for dy in 0..2 {
+                    let _ = canvas.draw_pixel(DPoint::new(cx + dx, 30 + dy), BinaryColor::On);
+                }
+            }
+        }
+
+        // battery boxes + robot mascot
+        draw_orb_battery_box(canvas, 60, 10, "L", battery_level(ctx, 0));
+        draw_orb_battery_box(canvas, 60, 21, "R", battery_level(ctx, 1));
+        draw_sprite(canvas, 109, 12, &ORB_ROBOT);
     }
 
     /// Theme banner: `THEME` over the theme name.
@@ -1251,9 +1930,6 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
         self.update_animation(now_ms);
 
         let theme = THEMES[self.theme_idx.min(THEMES.len() - 1)];
-        // `GAMEBOY` reacts to a key press instead of showing the typed
-        // character, so it needs the same window the cat uses.
-        let punching = now_ms < self.punch_until_ms;
         let show_char = now_ms < self.char_until_ms;
         let hint = now_ms < self.theme_hint_until_ms;
         let last_char = self.last_char;
@@ -1282,16 +1958,38 @@ impl DisplayRenderer<BinaryColor> for BongoCatRenderer {
                         let _ = anim.draw(&mut canvas, cat, &anim_state);
                     }
                     Theme::Focus => Self::draw_focus(&mut canvas, ctx, last_char, show_char),
-                    Theme::Pikachu => {
-                        Self::draw_pikachu(&mut canvas, ctx, typed_line.as_str())
-                    }
-                    Theme::Gameboy => Self::draw_gameboy(&mut canvas, ctx, punching),
+                    Theme::Pikachu => Self::draw_pikachu(
+                        &mut canvas,
+                        ctx,
+                        typed_line.as_str(),
+                        now_ms,
+                        self.last_key_ms,
+                    ),
                     Theme::Modern => Self::draw_modern(
                         &mut canvas,
                         ctx,
                         typed_line.as_str(),
                         now_ms,
                         idle,
+                    ),
+                    Theme::Orb => Self::draw_orb(
+                        &mut canvas,
+                        ctx,
+                        typed_line.as_str(),
+                        now_ms,
+                    ),
+                    Theme::Vinyl => Self::draw_vinyl(
+                        &mut canvas,
+                        ctx,
+                        now_ms,
+                        self.last_key_ms,
+                    ),
+                    Theme::Duo => Self::draw_duo(
+                        &mut canvas,
+                        ctx,
+                        now_ms,
+                        self.anim_clock_ms,
+                        self.punch_until_ms,
                     ),
                 }
             }

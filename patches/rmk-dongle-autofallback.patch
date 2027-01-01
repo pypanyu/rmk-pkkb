@@ -18,6 +18,19 @@ index 60d1fcf6..a77dd82e 100644
                  return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
              }
              let links = ble.max_connections.unwrap_or(1);
+diff --git a/rmk-macro/src/codegen/input_device/adc.rs b/rmk-macro/src/codegen/input_device/adc.rs
+index c3727e01..83ae3ce6 100644
+--- a/rmk-macro/src/codegen/input_device/adc.rs
++++ b/rmk-macro/src/codegen/input_device/adc.rs
+@@ -14,7 +14,7 @@ pub(crate) fn expand_adc_device(
+             let mut channel_cfg = vec![];
+             let mut adc_type = vec![];
+             let mut event_device_ids: Vec<u8> = vec![];
+-            let mut default_polling_interval = 30000u16; // default 30s
++            let mut default_polling_interval = 5000u16; // Toykit: poll battery every 5s for near-real-time OLED updates
+             let mut light_sleep: Option<u16> = None;
+             // TODO: deep sleep
+ 
 diff --git a/rmk/Cargo.toml b/rmk/Cargo.toml
 index 60b01238..cd7a0bd9 100644
 --- a/rmk/Cargo.toml
@@ -47,10 +60,17 @@ index b8ac166d..4f40878b 100644
              name
          })
 diff --git a/rmk/src/ble/dongle_event.rs b/rmk/src/ble/dongle_event.rs
-index de9299c0..608f1a2d 100644
+index de9299c0..3d6662ae 100644
 --- a/rmk/src/ble/dongle_event.rs
 +++ b/rmk/src/ble/dongle_event.rs
-@@ -31,6 +31,19 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
+@@ -1,5 +1,6 @@
+ //! The keyboard's dongle event service.
+ 
++use embassy_time::Timer;
+ use trouble_host::prelude::{DefaultPacketPool, GattConnection};
+ 
+ use crate::ble::ble_server::Server;
+@@ -31,6 +32,28 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
      let mut peripheral_battery = PeripheralBatteryEvent::subscriber();
  
      let queue_events = async {
@@ -61,15 +81,47 @@ index de9299c0..608f1a2d 100644
 +            crate::input_device::battery::current_battery_status(),
 +        )));
 +        #[cfg(feature = "split")]
-+        if let Some(status) = crate::state::current_peripheral_battery_status(0) {
-+            let _ = queue.try_send(DongleEvent::PeripheralBattery(PeripheralBatteryEvent {
-+                id: 0,
-+                state: BatteryStatusEvent(status),
-+            }));
++        for id in 0..crate::NUM_SPLIT_PERIPHERALS {
++            if let Some(status) = crate::state::current_peripheral_battery_status(id) {
++                let _ = queue.try_send(DongleEvent::PeripheralBattery(PeripheralBatteryEvent {
++                    id,
++                    state: BatteryStatusEvent(status),
++                }));
++            }
 +        }
++        // Toykit tri-mode battery fix: the one-shot snapshot above is sent as soon as the
++        // link task starts, usually before the dongle has finished service discovery and
++        // written the notification CCCD, so that first notify is dropped. Battery events are
++        // level-change only, so a stable central (left) level would stay `--` forever. Resend
++        // the cached central + peripheral snapshots periodically; the dongle display just
++        // overwrites ctx.battery / peripheral_batteries with the same values.
++        let mut resend_battery = Timer::after_secs(2);
          loop {
              let next_peripheral_battery = async {
                  #[cfg(feature = "split")]
+@@ -48,6 +71,22 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
+                 e = sleep.next_event().fuse() => DongleEvent::Sleep(e),
+                 e = battery.next_event().fuse() => DongleEvent::Battery(e),
+                 e = next_peripheral_battery.fuse() => e,
++                _ = (&mut resend_battery).fuse() => {
++                    resend_battery = Timer::after_secs(2);
++                    let _ = queue.try_send(DongleEvent::Battery(BatteryStatusEvent::from(
++                        crate::input_device::battery::current_battery_status(),
++                    )));
++                    #[cfg(feature = "split")]
++                    for id in 0..crate::NUM_SPLIT_PERIPHERALS {
++                        if let Some(status) = crate::state::current_peripheral_battery_status(id) {
++                            let _ = queue.try_send(DongleEvent::PeripheralBattery(PeripheralBatteryEvent {
++                                id,
++                                state: BatteryStatusEvent(status),
++                            }));
++                        }
++                    }
++                    continue;
++                }
+             };
+             if matches!(event, DongleEvent::Action(_) | DongleEvent::Modifier(_))
+                 && crate::state::current_profile() != crate::channel::DONGLE_PROFILE
 diff --git a/rmk/src/ble/mod.rs b/rmk/src/ble/mod.rs
 index e0557a19..af7e6d5b 100644
 --- a/rmk/src/ble/mod.rs

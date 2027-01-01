@@ -8,7 +8,7 @@
 //!
 //! 和上游三模分支的 dongle 固件相比，这里多了一块 dongle 板载 OLED：
 //!   * 0.91 寸 SSD1306 128x32，I2C TWISPI0（scl = P0_17, sda = P0_20, 地址 0x3C）；
-//!   * 渲染器是 `bongocat::BongoCatRenderer`（5 套主题 BONGO / FOCUS / MODERN / PIKACHU / GAMEBOY，
+//!   * 渲染器是 `bongocat::BongoCatRenderer`（7 套主题 BONGO / FOCUS / MODERN / PIKACHU / VINYL / ORB / DUO，
 //!     保留 BongoCat 动画、实时按键字母、左右手电量与主题掉电保存）；
 //!   * 事件链路：键盘主手把 Action / Modifier / Layer / Battery / PeripheralBattery 等事件经
 //!     DongleEvent 转发到 dongle，dongle 侧 publish_event 重新发布，DisplayProcessor 与渲染器

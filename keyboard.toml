@@ -264,6 +264,26 @@ channel_size = 16
 pubs = 1
 subs = 2
 
+# 电量事件加缓冲：dongle 建连瞬间 central 会连续补发左半 (BatteryStatusEvent)
+# 与右半 (PeripheralBatteryEvent) 的快照，而 dongle 的 DisplayProcessor 渲染一帧
+# 需要几十毫秒，默认 channel_size=1 时后续事件容易把前面的顶掉。
+# 另外 RMK 补丁 (patches/rmk-dongle-autofallback.patch) 在 dongle_event.rs 中
+# 每 2 秒重发一次缓存的左/右/pad 电量快照，解决建连时首条 notify 早于 dongle
+# 打开订阅而被丢弃、之后电量不变就永久显示 `L:--` 的问题。
+[event.battery_status]
+channel_size = 16
+
+[event.peripheral_battery]
+channel_size = 16
+
+# ORB 主题实时显示 WPM 与当前图层：WPM 每秒只在数值变化时发布一次，
+# 图层事件也只在切换时发布，同样不能被建连/打字瞬间的其它事件顶掉。
+[event.wpm_update]
+channel_size = 8
+
+[event.layer_change]
+channel_size = 8
+
 [host]
 vial_enabled = true
 insecure = true
@@ -302,7 +322,9 @@ matrix_type = "normal"
 col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09"]
 row_pins = ["P1_06", "P0_02", "P0_29", "P0_31"]
 
-# 左半区电量：nRF52840 内部 VDDH 1/5 分压
+# 左半区电量：nRF52840 内部 VDDH 1/5 分压（板载电池接 VDDH）。
+# 注意：左半插着 USB 时 VDDH 会被稳压到 3.3V，按 (mV-3600)/6 换算恒为 0%；
+# 这块板 P0_04 / P0_05 都没有外部分压，拔掉 USB 用电池供电才测得到真实电量。
 [split.central.battery]
 battery_adc_pin = "vddh"
 battery_user_description = "Left"
