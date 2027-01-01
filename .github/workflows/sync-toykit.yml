@@ -1,0 +1,33 @@
+name: Sync Toykit sources
+
+on:
+  push:
+    paths: [".github/workflows/sync-toykit.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: Toykit-v2
+          fetch-depth: 0
+      - name: Download and verify sources
+        run: |
+          set -euo pipefail
+          sync(){ curl -fsSL --retry 5 --retry-all-errors -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }
+          sync dongle/src/bongocat.rs https://aka.doubaocdn.com/s/n0nMb7Mx1y da46e8cb4d65a50cc5574c9d0b91a4b21a51ca6abb9b311e72246babb4e5d5a0
+          sync dongle/src/main.rs https://aka.doubaocdn.com/s/BojaBduW9y 3c7cd07714d1060d2c2cb816b8d47f285140df822d85a01cb35f8576920a1bae
+          sync keyboard.toml https://aka.doubaocdn.com/s/HvKm52RAFc f6fb0180f1340f5a5304252ee5a351d271d447c81c2258b27243a91fb17ceea2
+          sync patches/rmk-dongle-autofallback.patch https://aka.doubaocdn.com/s/CO8KaG7X9q 3606601ed3899a60db24acefa93a048d09fb905ecdb55adc7c784578a4a66a68
+      - name: Commit and push to Toykit-v2
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dongle/src/bongocat.rs dongle/src/main.rs keyboard.toml patches/rmk-dongle-autofallback.patch
+          git commit -m "feat(dongle): 7 套主题（新增 VINYL / ORB / DUO）、DUO 半圆爪拍打冲击线与 PIKACHU 三拍；修复 2.4G 小数点；左右电量快照每 2s 重发 + ADC 采样 5s"
+          git push origin HEAD:Toykit-v2
